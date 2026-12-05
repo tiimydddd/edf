@@ -1,0 +1,5 @@
+{
+  "name": "EDF Script Workbench",
+  "description": "Interactive web workbench and UI simulator for the Disasters Warning VIP, Pressure Modifier Builder, and tau mini+ Lua scripts from tiimydddd/edf.",
+  "requestFramePermissions": []
+}
