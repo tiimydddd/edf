@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Search, Volume2, VolumeX } from 'lucide-react';
+import { Maximize2, Minimize2, Search, Volume2, VolumeX } from 'lucide-react';
 import { SeasonalTheme } from '../utils/seasonalTheme';
 
 const DISASTER_LIST: Array<[string, string]> = [
@@ -108,6 +108,8 @@ const ToggleControl: React.FC<{
 export const DisastersWarningPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
   const [activeTab, setActiveTab] = useState<TabName>('Farm');
   const [disasterQuery, setDisasterQuery] = useState('');
+  const [consoleMin, setConsoleMin] = useState(false);
+  const [simMin, setSimMin] = useState(false);
 
   // Script settings mirroring DISASTERS WARNING
   const [autoFarm, setAutoFarm] = useState(false);
@@ -301,10 +303,14 @@ export const DisastersWarningPanel: React.FC<Props> = ({ onNotify, seasonal }) =
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
       {/* Main Refurbished Console */}
       <section
-        className={`rounded-xl border ${seasonal.border} ${seasonal.surfaceBg} p-6 lg:col-span-8`}
+        className={`rounded-xl border ${seasonal.border} ${seasonal.surfaceBg} p-4 sm:p-6 lg:col-span-8`}
       >
         {/* Console Header */}
-        <div className="flex flex-wrap items-baseline justify-between gap-4 border-b border-white/10 pb-4">
+        <div
+          className={`flex flex-wrap items-center justify-between gap-3 ${
+            consoleMin ? '' : 'border-b border-white/10 pb-4'
+          }`}
+        >
           <div>
             <h2 className="text-lg font-semibold text-white">灾难警告 · VIP</h2>
             <p className="mt-0.5 text-xs text-[#94a3b8]">
@@ -313,28 +319,44 @@ export const DisastersWarningPanel: React.FC<Props> = ({ onNotify, seasonal }) =
           </div>
 
           {/* Segmented Tab Controls */}
-          <div
-            className={`flex flex-wrap items-center gap-1 rounded-lg p-1 ${seasonal.subSurfaceBg}`}
-          >
-            {(['Farm', 'Extra', 'Tool', 'Save', 'Music'] as TabName[]).map((tab) => {
-              const active = activeTab === tab;
-              return (
-                <button
-                  key={tab}
-                  type="button"
-                  onClick={() => setActiveTab(tab)}
-                  className={`whitespace-nowrap shrink-0 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors ${
-                    active
-                      ? `${seasonal.accentBg} text-white`
-                      : 'text-[#94a3b8] hover:text-white'
-                  }`}
-                >
-                  {tab}
-                </button>
-              );
-            })}
+          <div className="flex flex-wrap items-center gap-2">
+            {!consoleMin && (
+              <div
+                className={`flex flex-wrap items-center gap-1 rounded-lg p-1 ${seasonal.subSurfaceBg}`}
+              >
+                {(['Farm', 'Extra', 'Tool', 'Save', 'Music'] as TabName[]).map((tab) => {
+                  const active = activeTab === tab;
+                  return (
+                    <button
+                      key={tab}
+                      type="button"
+                      onClick={() => setActiveTab(tab)}
+                      className={`whitespace-nowrap shrink-0 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors sm:px-3.5 ${
+                        active
+                          ? `${seasonal.accentBg} text-white`
+                          : 'text-[#94a3b8] hover:text-white'
+                      }`}
+                    >
+                      {tab}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setConsoleMin((v) => !v)}
+              aria-label={consoleMin ? '展开控制台' : '缩小控制台'}
+              className={`flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-2.5 py-1.5 text-xs font-semibold text-[#e2e8f0] hover:brightness-110`}
+            >
+              {consoleMin ? <Maximize2 className="h-3.5 w-3.5" /> : <Minimize2 className="h-3.5 w-3.5" />}
+              {consoleMin ? '展开' : '缩小'}
+            </button>
           </div>
         </div>
+
+        {!consoleMin && (
+          <div className="tab-reveal">
 
         {/* Live Telemetry Summary Strip (Clean Typographic Grid, No Nested Boxes) */}
         <div className="grid grid-cols-2 gap-4 border-b border-white/10 py-4 sm:grid-cols-4">
@@ -373,7 +395,7 @@ export const DisastersWarningPanel: React.FC<Props> = ({ onNotify, seasonal }) =
         </div>
 
         {/* Active Tab Content */}
-        <div className="pt-5">
+        <div key={activeTab} className="tab-reveal pt-5">
           {activeTab === 'Farm' && (
             <div className="space-y-6">
               <div className="divide-y divide-white/10">
@@ -730,20 +752,38 @@ export const DisastersWarningPanel: React.FC<Props> = ({ onNotify, seasonal }) =
             </div>
           )}
         </div>
+          </div>
+        )}
       </section>
 
       {/* Right Simulation Parameters Panel */}
       <aside
-        className={`rounded-xl border ${seasonal.border} ${seasonal.surfaceBg} p-6 lg:col-span-4`}
+        className={`rounded-xl border ${seasonal.border} ${seasonal.surfaceBg} p-4 sm:p-6 lg:col-span-4`}
       >
-        <div className="border-b border-white/10 pb-3">
-          <h3 className="text-sm font-semibold text-white">模拟游戏环境</h3>
-          <p className="mt-0.5 text-xs text-[#94a3b8]">
-            用于测试不同灾难与地图分支逻辑
-          </p>
+        <div
+          className={`flex items-center justify-between gap-3 ${
+            simMin ? '' : 'border-b border-white/10 pb-3'
+          }`}
+        >
+          <div>
+            <h3 className="text-sm font-semibold text-white">模拟游戏环境</h3>
+            <p className="mt-0.5 text-xs text-[#94a3b8]">
+              用于测试不同灾难与地图分支逻辑
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSimMin((v) => !v)}
+            aria-label={simMin ? '展开模拟面板' : '缩小模拟面板'}
+            className={`flex items-center gap-1 whitespace-nowrap shrink-0 rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-2.5 py-1 text-xs font-semibold text-[#e2e8f0] hover:brightness-110`}
+          >
+            {simMin ? <Maximize2 className="h-3 w-3" /> : <Minimize2 className="h-3 w-3" />}
+            {simMin ? '展开' : '缩小'}
+          </button>
         </div>
 
-        <div className="mt-4 space-y-4 text-xs">
+        {!simMin && (
+        <div className="tab-reveal mt-4 space-y-4 text-xs">
           <div>
             <label className="mb-1.5 block text-[#94a3b8]">CurrentDisaster</label>
             <select
@@ -807,6 +847,7 @@ export const DisastersWarningPanel: React.FC<Props> = ({ onNotify, seasonal }) =
             </label>
           </div>
         </div>
+        )}
       </aside>
     </div>
   );

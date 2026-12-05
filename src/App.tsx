@@ -50,7 +50,7 @@ export const App: React.FC = () => {
 
   return (
     <div
-      className={`relative min-h-screen overflow-x-hidden ${seasonal.pageBg} text-[#eceff4] transition-colors duration-300`}
+      className={`relative min-h-screen overflow-x-clip ${seasonal.pageBg} text-[#eceff4] transition-colors duration-300`}
     >
       {/* Seasonal Atmospheric Drift (reduced-motion safe) */}
       {seasonal.particleChar && (
@@ -73,14 +73,14 @@ export const App: React.FC = () => {
 
       {/* Clean 3-Zone Top Bar Contract */}
       <header className={`relative z-10 border-b ${seasonal.border} ${seasonal.surfaceBg}`}>
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-8 px-6 py-4">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:gap-8 sm:px-6 sm:py-4">
           {/* Zone 1: Single-line Brand Wordmark */}
           <span className="whitespace-nowrap shrink-0 text-base font-bold tracking-tight text-white">
             EDF Workbench
           </span>
 
           {/* Zone 2: Clean Text Nav Links */}
-          <nav className="flex items-center gap-6 text-sm font-medium">
+          <nav className="flex items-center gap-4 text-sm font-medium sm:gap-6">
             <button
               type="button"
               onClick={() => {
@@ -133,7 +133,7 @@ export const App: React.FC = () => {
       </header>
 
       {/* Main Content */}
-      <main className="relative z-10 mx-auto max-w-6xl px-6 py-6">
+      <main className="relative z-10 mx-auto max-w-6xl px-4 py-4 sm:px-6 sm:py-6">
         {/* Workspace Toolbar: Unboxed Date Metadata & Optional Date Preview */}
         <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
           <div className="flex flex-wrap items-center gap-2 text-xs text-[#94a3b8]">
@@ -185,7 +185,7 @@ export const App: React.FC = () => {
       </main>
 
       {/* Notification Toasts */}
-      <div className="pointer-events-none fixed right-5 bottom-5 z-50 flex w-72 flex-col gap-2">
+      <div className="pointer-events-none fixed right-3 bottom-3 left-3 z-50 flex flex-col gap-2 sm:right-5 sm:bottom-5 sm:left-auto sm:w-72">
         {notifications.map((n) => (
           <div
             key={n.id}

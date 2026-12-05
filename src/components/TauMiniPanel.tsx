@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { RefreshCw, Search } from 'lucide-react';
+import { Maximize2, Minimize2, RefreshCw, Search, Sparkles } from 'lucide-react';
 import { SeasonalTheme } from '../utils/seasonalTheme';
+import { FunPhysicsSandbox } from './FunPhysicsSandbox';
 
 const SAVE_KEY = 'tau_mini_save.json';
 const NEED_FRAG = 5;
@@ -25,6 +26,7 @@ interface TauConfig {
   Fullbright: boolean;
   SkipSpecialMode: boolean;
   FastHop: boolean;
+  TweenMove: boolean;
   MinStaySec: number;
   LobbyProtectAt: number;
   ESP: boolean;
@@ -32,6 +34,12 @@ interface TauConfig {
   AFK: boolean;
   Rejoin: boolean;
   AutoHelp: boolean;
+  BlackHole: boolean;
+  PartTornado: boolean;
+  LowGravity: boolean;
+  SpinRainbow: boolean;
+  FakeNado: boolean;
+  FunRadius: number;
 }
 
 const DEFAULT_CONFIG: TauConfig = {
@@ -41,6 +49,7 @@ const DEFAULT_CONFIG: TauConfig = {
   Fullbright: true,
   SkipSpecialMode: false,
   FastHop: true,
+  TweenMove: true,
   MinStaySec: 20,
   LobbyProtectAt: 1,
   ESP: true,
@@ -48,6 +57,12 @@ const DEFAULT_CONFIG: TauConfig = {
   AFK: true,
   Rejoin: true,
   AutoHelp: true,
+  BlackHole: false,
+  PartTornado: false,
+  LowGravity: false,
+  SpinRainbow: false,
+  FakeNado: false,
+  FunRadius: 110,
 };
 
 const SIMULATED_PLAYERS = ['Alex_RBX', 'NekoWatcher', 'KiroDev', 'Luna_77', 'SoraMin'];
@@ -57,7 +72,7 @@ interface Props {
   seasonal: SeasonalTheme;
 }
 
-type TauTab = '总览与控制' | '地图物品清单' | '传送与求救' | '存档';
+type TauTab = '总览与控制' | '地图物品清单' | '传送与求救' | '好玩' | '存档';
 
 const ToggleControl: React.FC<{
   label: string;
@@ -95,11 +110,13 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
   const [config, setConfig] = useState<TauConfig>(DEFAULT_CONFIG);
   const [activeTab, setActiveTab] = useState<TauTab>('总览与控制');
   const [playerQuery, setPlayerQuery] = useState('');
+  const [consoleMin, setConsoleMin] = useState(false);
+  const [simMin, setSimMin] = useState(false);
 
   // Simulated map & round state
   const [roundMode, setRoundMode] = useState<RoundMode>('Krampus');
-  const [mapFragments, setMapFragments] = useState(1);
-  const [mapGlasses, setMapGlasses] = useState(1);
+  const [mapFragments, setMapFragments] = useState(0);
+  const [mapGlasses, setMapGlasses] = useState(0);
   const [mapIdols, setMapIdols] = useState(0);
   const [mapCursedIdols, setMapCursedIdols] = useState(0);
   const [mapKeys, setMapKeys] = useState(1);
@@ -108,13 +125,13 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
   const [myFrag, setMyFrag] = useState(0);
   const [gotGlasses, setGotGlasses] = useState(false);
   const [gotIdol, setGotIdol] = useState(false);
-  const [serverFrag, setServerFrag] = useState(2);
+  const [serverFrag, setServerFrag] = useState(0);
   const [shelterAvailable, setShelterAvailable] = useState(true);
   const [currentJobId, setCurrentJobId] = useState('srv-1042');
   const [hopCount, setHopCount] = useState(0);
 
   const [emptyScanStreak, setEmptyScanStreak] = useState(0);
-  const [sawLootThisRound, setSawLootThisRound] = useState(true);
+  const [sawLootThisRound, setSawLootThisRound] = useState(false);
   const [foundThisRound, setFoundThisRound] = useState(false);
   const [lockNoHop, setLockNoHop] = useState(false);
   const [stayElapsed, setStayElapsed] = useState(0);
@@ -122,6 +139,7 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
   const [helpStatus, setHelpStatus] = useState('待命');
   const [saveStatus, setSaveStatus] = useState('未操作');
   const [players, setPlayers] = useState<string[]>(SIMULATED_PLAYERS);
+  const [shockwaveTick, setShockwaveTick] = useState(0);
 
   const notify = (msg: string) => onNotify('tau mini+', msg);
 
@@ -131,10 +149,12 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
   const hopBlocked = hasFragLock || lobbyProtected;
 
   const toggleKey = (
-    key: Exclude<keyof TauConfig, 'LobbyProtectAt' | 'MinStaySec'>,
+    key: Exclude<keyof TauConfig, 'LobbyProtectAt' | 'MinStaySec' | 'FunRadius'>,
   ) => {
     setConfig((prev) => {
       const next = { ...prev, [key]: !prev[key] };
+      if (key === 'BlackHole' && next.BlackHole) next.PartTornado = false;
+      if (key === 'PartTornado' && next.PartTornado) next.BlackHole = false;
       if (key === 'Auto') {
         notify(next.Auto ? 'Auto 已开启' : 'Auto 已关闭');
       }
@@ -164,6 +184,7 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
     mapGlasses,
     mapIdols,
     mapNormalLoot,
+    myFrag,
     gotGlasses,
     gotIdol,
     hasFragLock,
@@ -183,6 +204,7 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
     mapGlasses,
     mapIdols,
     mapNormalLoot,
+    myFrag,
     gotGlasses,
     gotIdol,
     hasFragLock,
@@ -217,13 +239,11 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
 
       if (s.config.Auto) {
         if (s.mapFragments > 0) {
+          const nextF = s.myFrag + 1;
           setMapFragments((v) => Math.max(0, v - 1));
-          setMyFrag((f) => {
-            const nextF = f + 1;
-            setServerFrag((sf) => Math.min(NEED_FRAG, Math.max(sf, nextF)));
-            s.notify(`已拾取血月碎片 +${nextF}`);
-            return nextF;
-          });
+          setMyFrag(nextF);
+          setServerFrag((sf) => Math.min(NEED_FRAG, sf + 1));
+          s.notify(`已拾取血月碎片 +${nextF}`);
           setFoundThisRound(true);
           setSawLootThisRound(true);
           setLockNoHop(true);
@@ -369,10 +389,14 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
       {/* Main Refurbished Console */}
       <section
-        className={`rounded-xl border ${seasonal.border} ${seasonal.surfaceBg} p-6 lg:col-span-8`}
+        className={`rounded-xl border ${seasonal.border} ${seasonal.surfaceBg} p-4 sm:p-6 lg:col-span-8`}
       >
         {/* Console Header */}
-        <div className="flex flex-wrap items-baseline justify-between gap-4 border-b border-white/10 pb-4">
+        <div
+          className={`flex flex-wrap items-center justify-between gap-3 ${
+            consoleMin ? '' : 'border-b border-white/10 pb-4'
+          }`}
+        >
           <div>
             <h2 className="text-lg font-semibold text-white">
               tau mini+ · Tornado Alley Ultimate
@@ -383,30 +407,46 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
             </p>
           </div>
 
-          <div
-            className={`flex flex-wrap items-center gap-1 rounded-lg p-1 ${seasonal.subSurfaceBg}`}
-          >
-            {(['总览与控制', '地图物品清单', '传送与求救', '存档'] as TauTab[]).map(
-              (tab) => {
-                const active = activeTab === tab;
-                return (
-                  <button
-                    key={tab}
-                    type="button"
-                    onClick={() => setActiveTab(tab)}
-                    className={`whitespace-nowrap shrink-0 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors ${
-                      active
-                        ? `${seasonal.accentBg} text-white`
-                        : 'text-[#94a3b8] hover:text-white'
-                    }`}
-                  >
-                    {tab}
-                  </button>
-                );
-              },
+          <div className="flex flex-wrap items-center gap-2">
+            {!consoleMin && (
+              <div
+                className={`flex flex-wrap items-center gap-1 rounded-lg p-1 ${seasonal.subSurfaceBg}`}
+              >
+                {(['总览与控制', '地图物品清单', '传送与求救', '好玩', '存档'] as TauTab[]).map(
+                  (tab) => {
+                    const active = activeTab === tab;
+                    return (
+                      <button
+                        key={tab}
+                        type="button"
+                        onClick={() => setActiveTab(tab)}
+                        className={`whitespace-nowrap shrink-0 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors sm:px-3.5 ${
+                          active
+                            ? `${seasonal.accentBg} text-white`
+                            : 'text-[#94a3b8] hover:text-white'
+                        }`}
+                      >
+                        {tab}
+                      </button>
+                    );
+                  },
+                )}
+              </div>
             )}
+            <button
+              type="button"
+              onClick={() => setConsoleMin((v) => !v)}
+              aria-label={consoleMin ? '展开控制台' : '缩小控制台'}
+              className={`flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-2.5 py-1.5 text-xs font-semibold text-[#e2e8f0] hover:brightness-110`}
+            >
+              {consoleMin ? <Maximize2 className="h-3.5 w-3.5" /> : <Minimize2 className="h-3.5 w-3.5" />}
+              {consoleMin ? '展开' : '缩小'}
+            </button>
           </div>
         </div>
+
+        {!consoleMin && (
+          <div className="tab-reveal">
 
         {/* Structured Metric Strip (Zero-Card-Sandwich, Hairline Separators) */}
         <div className="grid grid-cols-2 gap-4 border-b border-white/10 py-4 sm:grid-cols-4">
@@ -427,12 +467,19 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
                 {[1, 2, 3, 4, 5].map((i) => (
                   <span
                     key={i}
-                    className={`h-1.5 flex-1 rounded-full ${
+                    className={`h-1.5 flex-1 rounded-full transition-all duration-300 ease-out ${
                       i <= serverFrag ? seasonal.switchOnBg : 'bg-white/15'
                     }`}
                   />
                 ))}
               </div>
+            </div>
+            <div
+              className={`mt-1 text-[11px] font-medium transition-colors duration-200 ${
+                serverFrag >= NEED_FRAG ? 'text-[#4ade80]' : 'text-[#94a3b8]'
+              }`}
+            >
+              {serverFrag >= NEED_FRAG ? 'Tartarus 已解锁 (5/5)' : '未解锁 Tartarus'}
             </div>
           </div>
 
@@ -464,7 +511,7 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
         </div>
 
         {/* Active Tab Content */}
-        <div className="pt-5">
+        <div key={activeTab} className="tab-reveal pt-5">
           {activeTab === '总览与控制' && (
             <div className="space-y-6">
               <div className="grid grid-cols-1 gap-x-8 divide-y divide-white/10 sm:grid-cols-2 sm:divide-y-0">
@@ -502,6 +549,13 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
                     description="高亮碎片、眼镜、Idol 与钥匙"
                     checked={config.ESP}
                     onToggle={() => toggleKey('ESP')}
+                    seasonal={seasonal}
+                  />
+                  <ToggleControl
+                    label="Tween 平滑移动"
+                    description="拾取与传送使用 TweenService 缓动过渡，防瞬移拉回"
+                    checked={config.TweenMove}
+                    onToggle={() => toggleKey('TweenMove')}
                     seasonal={seasonal}
                   />
                 </div>
@@ -583,7 +637,7 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
 
           {activeTab === '地图物品清单' && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="text-xs text-[#94a3b8]">
                   实时枚举当前地图探测到的交互物体与物资点
                 </div>
@@ -601,8 +655,8 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
                 </button>
               </div>
 
-              <div className="overflow-hidden rounded-lg border border-white/10">
-                <table className="w-full text-left text-sm">
+              <div className="overflow-x-auto rounded-lg border border-white/10">
+                <table className="w-full min-w-[420px] text-left text-sm">
                   <thead className={`${seasonal.subSurfaceBg} text-xs text-[#94a3b8]`}>
                     <tr>
                       <th className="px-4 py-2.5 font-medium">物品类别</th>
@@ -738,6 +792,106 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
             </div>
           )}
 
+          {activeTab === '好玩' && (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+                <div>
+                  <div className="flex items-center gap-1.5 text-sm font-medium text-white">
+                    <Sparkles className="h-4 w-4 text-[#c084fc]" />
+                    趣味物理娱乐（已自动保护碎片 / 眼镜 / 钥匙）
+                  </div>
+                  <div className="mt-0.5 text-xs text-[#94a3b8]">
+                    支持黑洞吸方块、人形龙卷风、震波弹飞、低重力月球跳与彩虹旋风自转
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShockwaveTick((v) => v + 1);
+                    notify('💥 震波已弹飞周围散落方块');
+                  }}
+                  className="whitespace-nowrap shrink-0 rounded-lg bg-[#7e22ce] px-3.5 py-2 text-xs font-semibold text-white transition hover:brightness-110"
+                >
+                  💥 震波弹飞周围方块
+                </button>
+              </div>
+
+              <FunPhysicsSandbox
+                blackHole={config.BlackHole}
+                partTornado={config.PartTornado}
+                lowGravity={config.LowGravity}
+                spinRainbow={config.SpinRainbow}
+                fakeNado={config.FakeNado}
+                funRadius={config.FunRadius}
+                shockwaveTick={shockwaveTick}
+              />
+
+              <div className="grid grid-cols-1 gap-x-8 divide-y divide-white/10 sm:grid-cols-2 sm:divide-y-0">
+                <div className="divide-y divide-white/10">
+                  <ToggleControl
+                    label="黑洞吸方块"
+                    description="头顶生成发光奇点，周围散落方块螺旋吸入并环绕"
+                    checked={config.BlackHole}
+                    onToggle={() => toggleKey('BlackHole')}
+                    seasonal={seasonal}
+                  />
+                  <ToggleControl
+                    label="人形龙卷风"
+                    description="自己化身小龙卷风，周围未锚定方块螺旋上升"
+                    checked={config.PartTornado}
+                    onToggle={() => toggleKey('PartTornado')}
+                    seasonal={seasonal}
+                  />
+                  <ToggleControl
+                    label="本地 3D 迷你旋风漏斗云"
+                    description="在角色周围生成半透明旋转漏斗云特效"
+                    checked={config.FakeNado}
+                    onToggle={() => toggleKey('FakeNado')}
+                    seasonal={seasonal}
+                  />
+                </div>
+                <div className="divide-y divide-white/10">
+                  <ToggleControl
+                    label="低重力月球模式"
+                    description="降低 Gravity=48，在灾难中体验太空滞空跳"
+                    checked={config.LowGravity}
+                    onToggle={() => toggleKey('LowGravity')}
+                    seasonal={seasonal}
+                  />
+                  <ToggleControl
+                    label="彩虹拖尾 + 小旋风自转"
+                    description="角色附带炫光彩虹尾迹并高速旋风旋转"
+                    checked={config.SpinRainbow}
+                    onToggle={() => toggleKey('SpinRainbow')}
+                    seasonal={seasonal}
+                  />
+                  <div className="py-2.5">
+                    <div className="mb-1 flex justify-between text-xs text-[#94a3b8]">
+                      <span>吸物影响半径</span>
+                      <span className="font-mono tabular-nums text-white">
+                        {config.FunRadius} Studs
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={50}
+                      max={220}
+                      step={10}
+                      value={config.FunRadius}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          FunRadius: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {activeTab === '存档' && (
             <div className="space-y-5">
               <div className="border-b border-white/10 pb-4">
@@ -766,20 +920,38 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
             </div>
           )}
         </div>
+          </div>
+        )}
       </section>
 
       {/* Right Simulation & Guard Parameters */}
       <aside
-        className={`rounded-xl border ${seasonal.border} ${seasonal.surfaceBg} p-6 lg:col-span-4`}
+        className={`rounded-xl border ${seasonal.border} ${seasonal.surfaceBg} p-4 sm:p-6 lg:col-span-4`}
       >
-        <div className="border-b border-white/10 pb-3">
-          <h3 className="text-sm font-semibold text-white">防坑参数与局内模拟</h3>
-          <p className="mt-0.5 text-xs text-[#94a3b8]">
-            自由模拟地图刷新、模式切换与保底阈值
-          </p>
+        <div
+          className={`flex items-center justify-between gap-3 ${
+            simMin ? '' : 'border-b border-white/10 pb-3'
+          }`}
+        >
+          <div>
+            <h3 className="text-sm font-semibold text-white">防坑参数与局内模拟</h3>
+            <p className="mt-0.5 text-xs text-[#94a3b8]">
+              自由模拟地图刷新、模式切换与保底阈值
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSimMin((v) => !v)}
+            aria-label={simMin ? '展开模拟面板' : '缩小模拟面板'}
+            className={`flex items-center gap-1 whitespace-nowrap shrink-0 rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-2.5 py-1 text-xs font-semibold text-[#e2e8f0] hover:brightness-110`}
+          >
+            {simMin ? <Maximize2 className="h-3 w-3" /> : <Minimize2 className="h-3 w-3" />}
+            {simMin ? '展开' : '缩小'}
+          </button>
         </div>
 
-        <div className="mt-4 space-y-4 text-xs">
+        {!simMin && (
+        <div className="tab-reveal mt-4 space-y-4 text-xs">
           <div>
             <label className="mb-1.5 block text-[#94a3b8]">当前回合模式</label>
             <select
@@ -932,6 +1104,7 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
             />
           </label>
         </div>
+        )}
       </aside>
     </div>
   );
