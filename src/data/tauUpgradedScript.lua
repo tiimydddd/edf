@@ -1,6 +1,7 @@
-export const TAU_UPGRADED_LUA = `-- tau mini+ 圣诞防坑增强版 (Tornado Alley Ultimate)
--- 特性: 清晰状态/地图物品清单 | 快速避重换服 | 碎片锁+大厅保底防误跳 | 眼镜招Chad | Idol/Fullbright | 12月圣诞UI
-print("[tau] christmas v2 start")
+-- tau mini+ Disasters Studio 增强版 (Tornado Alley Ultimate)
+-- 特性: Disasters Studio 启动加载 | 随日期换肤 | 清晰物资清单 | 快速避重换服 | 碎片/Chad锁+大厅保底
+-- 新增: 距离标签ESP | 刷新提示音 | 穿墙Noclip | 无限跳 | 疾跑 | 自动躲避龙卷风 | 高空安全台 | 换服自动续跑 | 好玩物理Tab
+print("[Disasters Studio] tau mini+ start")
 
 pcall(function()
     if not game:IsLoaded() then game.Loaded:Wait() end
@@ -16,75 +17,77 @@ local VU = game:GetService("VirtualUser")
 local TS = game:GetService("TeleportService")
 local HS = game:GetService("HttpService")
 local Lighting = game:GetService("Lighting")
+local Debris = game:GetService("Debris")
 local PLACE = 2313058949
 local SAVE_FILE = "tau_mini_xmas_save.json"
+local DEFAULT_RELOAD_URL = "https://raw.githubusercontent.com/tiimydddd/edf/main/src/data/tauUpgradedScript.lua"
 
-local C = {
+local DEFAULT_C = {
     Auto = false,
     OnlyFrag = false,          -- 关 = 同时捡神秘眼镜(有概率触发 Chad 掉碎片)
     AutoIdol = true,           -- 自动捡 Idol (默认避开 Cursed Idol)
     SkipCursedIdol = true,
     Fullbright = true,         -- 去血月暗光/浓雾
     ESP = true,
-    TweenMove = true,          -- 开启后拾取与传送使用 TweenService 平滑移动
+    ESPLabels = true,          -- ESP 附带距离标签
+    FragChime = true,          -- 发现碎片/眼镜/Chad 时提示音
+    TweenMove = true,          -- 拾取与传送使用 TweenService 平滑移动
     TweenSpeed = 180,          -- 平滑 Tween 飞行速度 (studs/s)
+    Noclip = false,            -- 穿墙模式 (拿卡在建筑里的碎片)
+    InfJump = false,           -- 无限空中连跳
+    SpeedBoost = false,        -- 疾跑加速 (WalkSpeed = 32)
+    AutoDodge = false,         -- 自动躲避附近龙卷风/危险源
+    SafePad = false,           -- 高空安全观战台
     AutoHop = true,
     FastHop = true,            -- 地图普通物资刷新且无碎片时快速换服
+    AutoReload = true,         -- 换服时通过 queue_on_teleport 自动重载脚本
     SkipSpecialMode = false,   -- 带防坑保护: 仅当无碎片锁且大厅<保底阈值才跳 Trollnado/Skirmish/Doomsday
     LobbyProtectAt = 1,        -- 大厅碎片 >= 该值时禁止换服 (防把快开的房间跳丢)
-    MinStaySec = 20,           -- 快速检测最短停留秒数 (避免等太久)
+    MinStaySec = 20,           -- 快速检测最短停留秒数
     AFK = true,
     Rejoin = true,
     AutoHelp = true,
-    BlackHole = false,         -- 黑洞吸方块（安全跳过玩家与碎片/钥匙）
+    BlackHole = false,         -- 黑洞吸方块（安全跳过玩家与碎片/钥匙/Chad）
     PartTornado = false,       -- 人形龙卷风（方块绕自己螺旋上升）
     LowGravity = false,        -- 低重力月球跳
     SpinRainbow = false,       -- 彩虹拖尾 + 角色自转
     FakeNado = false,          -- 本地 3D 迷你旋风漏斗云
     FunRadius = 110,           -- 吸物影响半径
-    ReloadUrl = "",            -- 可选: 填入你托管脚本的 raw URL 用于 queue_on_teleport 自动重载
+    ReloadUrl = DEFAULT_RELOAD_URL,
 }
 
-local FragN = {"Blood Moon Fragment", "BloodMoonFragment", "血月碎片", "BloodMoon Fragment"}
-local GlassN = {"Mysterious Sunglasses", "Mysterious Glasses", "Sunglasses", "Mysterious Shades", "神秘眼镜", "墨镜"}
-local IdolN = {"Idol", "Holy Idol", "Ancient Idol"}
-local CursedIdolN = {"Cursed Idol", "CursedIdol"}
-local KeyN = {"Shelter Key", "ShelterKey", "Key", "Bunker Key", "钥匙"}
-local ShelN = {"Shelter", "Bunker", "ControlRoom", "Control Room", "避难所", "ShelterEntrance"}
-local LootHintN = {"Medkit", "FirstAid", "Radar", "Flashlight", "Battery", "Food", "Water", "Crate", "Supply", "Loot"}
-local SpecialNoFragModes = {"trollnado", "skirmish", "doomsday"}
+local C = {}
+for k, v in pairs(DEFAULT_C) do C[k] = v end
 
-local kF, kG, kI, kCI, kK, kLoot = {}, {}, {}, {}, {}, {}
-local myF, gotG, gotI = 0, false, false
-local serverFrag = 0
-local NEED_FRAG = 5
-local currentModeName = "Standard"
-local isSpecialMode = false
-local lastLobbyRead = 0
-local tried = {}
-local isMin = false
-local disposed = false
-local conns = {}
-local serverJoinTime = tick()
-local emptyScanStreak = 0
-local foundThisRound = false
-local sawLootThisRound = false
-local lockNoHop = false
-local rejoining = false
-local pendingHop = false
-local kickHandled = false
-local lastFullScan = 0
-local lastHelpFire = 0
-local lastLootTick = 0
-local lastEspTick = 0
-local lastAfkTick = 0
-local lastEspKey = ""
-local visitedJobIds = {}
-visitedJobIds[game.JobId] = tick()
+local Lists = {
+    Frag = {"Blood Moon Fragment", "BloodMoonFragment", "血月碎片", "BloodMoon Fragment"},
+    Glass = {"Mysterious Sunglasses", "Mysterious Glasses", "Sunglasses", "Mysterious Shades", "神秘眼镜", "墨镜"},
+    Chad = {"Chad"},
+    Idol = {"Idol", "Holy Idol", "Ancient Idol"},
+    CursedIdol = {"Cursed Idol", "CursedIdol"},
+    Key = {"Shelter Key", "ShelterKey", "Key", "Bunker Key", "钥匙"},
+    Shel = {"Shelter", "Bunker", "ControlRoom", "Control Room", "避难所", "ShelterEntrance"},
+    LootHint = {"Medkit", "FirstAid", "Radar", "Flashlight", "Battery", "Food", "Water", "Crate", "Supply", "Loot"},
+    SpecialModes = {"trollnado", "skirmish", "doomsday"},
+    Hazards = {"tornado", "twister", "funnel", "vortex", "tsunami", "lava", "acid"},
+}
+
+local Track = { kF = {}, kG = {}, kChad = {}, kI = {}, kCI = {}, kK = {}, kLoot = {} }
+local S = {
+    myF = 0, gotG = false, gotI = false, serverFrag = 0, NEED_FRAG = 5,
+    modeName = "Standard", isSpecial = false, lastLobbyRead = 0,
+    tried = {}, isMin = false, disposed = false, conns = {},
+    joinTime = tick(), emptyStreak = 0, foundRound = false, sawLoot = false,
+    lockNoHop = false, rejoining = false, pendingHop = false,
+    lastFullScan = 0, lastHelpFire = 0, lastLootTick = 0, lastEspTick = 0,
+    lastAfkTick = 0, lastChime = 0, lastDodgeTick = 0, lastEspKey = "",
+    nearestHazard = nil, visitedJobIds = {}, activeMoveTween = nil,
+}
+S.visitedJobIds[game.JobId] = tick()
 
 local function N(msg)
     pcall(function()
-        SG:SetCore("SendNotification", {Title = "🎄 tau mini+ 圣诞版", Text = tostring(msg), Duration = 2.5})
+        SG:SetCore("SendNotification", {Title = "Disasters Studio · tau+", Text = tostring(msg), Duration = 2.5})
     end)
     print("[tau]", msg)
 end
@@ -100,7 +103,7 @@ end
 
 local function nameLooksFrag(name)
     local n = string.lower(tostring(name or ""))
-    if inL(name, FragN) then return true end
+    if inL(name, Lists.Frag) then return true end
     if (string.find(n, "fragment", 1, true) or string.find(n, "碎片", 1, true))
         and (string.find(n, "blood", 1, true) or string.find(n, "moon", 1, true) or string.find(n, "血月", 1, true)) then
         return true
@@ -108,38 +111,49 @@ local function nameLooksFrag(name)
     return false
 end
 
+local function isPlayerDescendant(o)
+    for _, pl in ipairs(Players:GetPlayers()) do
+        if pl.Character and (o == pl.Character or o:IsDescendantOf(pl.Character)) then return true end
+    end
+    return false
+end
+
 local function isF(o)
-    if not o or not o.Parent then return false end
+    if not o or not o.Parent or isPlayerDescendant(o) then return false end
     if not nameLooksFrag(o.Name) then return false end
     if o.Parent ~= workspace and nameLooksFrag(o.Parent.Name) then return false end
     return true
 end
 
 local function isG(o)
-    if not o or not o.Parent then return false end
-    if not inL(o.Name, GlassN) then return false end
-    if inL(o.Parent.Name, GlassN) then return false end
+    if not o or not o.Parent or isPlayerDescendant(o) then return false end
+    if not inL(o.Name, Lists.Glass) then return false end
+    if inL(o.Parent.Name, Lists.Glass) then return false end
+    return true
+end
+
+local function isChad(o)
+    if not o or not o.Parent or isPlayerDescendant(o) then return false end
+    if not (o:IsA("Model") or o:IsA("BasePart")) then return false end
+    if not inL(o.Name, Lists.Chad) then return false end
+    if o.Parent ~= workspace and inL(o.Parent.Name, Lists.Chad) then return false end
     return true
 end
 
 local function isCursedIdol(o)
-    if not o or not o.Parent then return false end
-    return inL(o.Name, CursedIdolN)
+    return o and o.Parent and not isPlayerDescendant(o) and inL(o.Name, Lists.CursedIdol)
 end
 
 local function isIdol(o)
-    if not o or not o.Parent or isCursedIdol(o) then return false end
-    return inL(o.Name, IdolN)
+    return o and o.Parent and not isPlayerDescendant(o) and not isCursedIdol(o) and inL(o.Name, Lists.Idol)
 end
 
 local function isKey(o)
-    if not o or not o.Parent then return false end
-    return inL(o.Name, KeyN)
+    return o and o.Parent and not isPlayerDescendant(o) and inL(o.Name, Lists.Key)
 end
 
 local function isNormalLoot(o)
-    if not o or not o.Parent then return false end
-    return inL(o.Name, LootHintN)
+    return o and o.Parent and not isPlayerDescendant(o) and inL(o.Name, Lists.LootHint)
 end
 
 local function tw(obj, dur, props, style, dir)
@@ -158,13 +172,17 @@ local function HRP()
     return c and c:FindFirstChild("HumanoidRootPart")
 end
 
-local activeMoveTween = nil
+local function HUM()
+    local c = LP.Character
+    return c and c:FindFirstChildOfClass("Humanoid")
+end
+
 local function tweenToCFrame(targetCF)
     local h = HRP()
     if not h or not targetCF then return false end
-    if activeMoveTween then
-        pcall(function() activeMoveTween:Cancel() end)
-        activeMoveTween = nil
+    if S.activeMoveTween then
+        pcall(function() S.activeMoveTween:Cancel() end)
+        S.activeMoveTween = nil
     end
     local dist = (h.Position - targetCF.Position).Magnitude
     if not C.TweenMove or dist <= 3 or dist >= 2500 then
@@ -176,15 +194,13 @@ local function tweenToCFrame(targetCF)
     local ok = pcall(function()
         h.AssemblyLinearVelocity = Vector3.zero
         local t = TweenService:Create(h, TweenInfo.new(dur, Enum.EasingStyle.Linear), {CFrame = targetCF})
-        activeMoveTween = t
+        S.activeMoveTween = t
         t:Play()
         t.Completed:Wait()
-        if activeMoveTween == t then activeMoveTween = nil end
+        if S.activeMoveTween == t then S.activeMoveTween = nil end
         h.AssemblyLinearVelocity = Vector3.zero
     end)
-    if not ok then
-        pcall(function() h.CFrame = targetCF end)
-    end
+    if not ok then pcall(function() h.CFrame = targetCF end) end
     return true
 end
 
@@ -199,22 +215,35 @@ local function best(o)
     return ok and res or nil
 end
 
+local function playChime(parentGui)
+    if not C.FragChime or tick() - S.lastChime < 2.5 then return end
+    S.lastChime = tick()
+    pcall(function()
+        local snd = Instance.new("Sound")
+        snd.SoundId = "rbxassetid://4590662766"
+        snd.Volume = 0.65
+        snd.Parent = parentGui or workspace
+        snd:Play()
+        Debris:AddItem(snd, 2.5)
+    end)
+end
+
 local function markHasFrag(reason)
-    foundThisRound = true
-    sawLootThisRound = true
-    lockNoHop = true
-    if pendingHop then
-        pendingHop = false
-        N("取消换服: " .. tostring(reason or "有碎片"))
+    S.foundRound = true
+    S.sawLoot = true
+    S.lockNoHop = true
+    if S.pendingHop then
+        S.pendingHop = false
+        N("取消换服: " .. tostring(reason or "有碎片/Chad"))
     end
 end
 
 local function hasFragLock()
-    return lockNoHop or foundThisRound or myF > 0 or gotG
+    return S.lockNoHop or S.foundRound or S.myF > 0 or S.gotG or (next(Track.kChad) ~= nil)
 end
 
 local function isLobbyProtected()
-    return serverFrag >= (C.LobbyProtectAt or 1)
+    return S.serverFrag >= (C.LobbyProtectAt or 1)
 end
 
 local function isHopBlocked()
@@ -222,14 +251,14 @@ local function isHopBlocked()
 end
 
 local function resetRoundState(reason)
-    foundThisRound = false
-    sawLootThisRound = false
-    lockNoHop = false
-    myF = 0
-    gotG = false
-    gotI = false
-    emptyScanStreak = 0
-    serverJoinTime = tick()
+    S.foundRound = false
+    S.sawLoot = false
+    S.lockNoHop = false
+    S.myF = 0
+    S.gotG = false
+    S.gotI = false
+    S.emptyStreak = 0
+    S.joinTime = tick()
     N("新回合已重置状态锁 (" .. tostring(reason or "Map") .. ")")
 end
 
@@ -264,6 +293,9 @@ pcall(function()
         local old = pg:FindFirstChild("tau_mini_xmas")
         if old then old:Destroy() end
     end
+    local cg = game:GetService("CoreGui")
+    local oldCg = cg:FindFirstChild("tau_mini_xmas")
+    if oldCg then oldCg:Destroy() end
 end)
 
 local Gui = Instance.new("ScreenGui")
@@ -275,337 +307,285 @@ pcall(function()
     local pg = LP:FindFirstChild("PlayerGui") or LP:WaitForChild("PlayerGui", 8)
     if pg then Gui.Parent = pg end
 end)
-if not Gui.Parent then
-    pcall(function() if typeof(gethui) == "function" then Gui.Parent = gethui() end end)
-end
-if not Gui.Parent then
-    pcall(function() Gui.Parent = game:GetService("CoreGui") end)
-end
+if not Gui.Parent then pcall(function() if typeof(gethui) == "function" then Gui.Parent = gethui() end end) end
+if not Gui.Parent then pcall(function() Gui.Parent = game:GetService("CoreGui") end) end
 if not Gui.Parent then return end
 
-local cam = workspace.CurrentCamera
-local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
+local vp = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(800, 600)
 local isMobile = UIS.TouchEnabled and (vp.X <= 920)
 local mainW = isMobile and math.clamp(vp.X - 24, 240, 296) or math.clamp(vp.X - 32, 280, 336)
-local mainH = isMobile and math.clamp(vp.Y - 36, 220, 410) or math.clamp(vp.Y - 48, 280, 475)
+local mainH = isMobile and math.clamp(vp.Y - 36, 220, 420) or math.clamp(vp.Y - 48, 280, 490)
 local minW = isMobile and 138 or 176
+local loadW = isMobile and math.clamp(vp.X - 48, 228, 276) or 290
+local loadH = 114
 
-local Main = Instance.new("Frame")
-Main.Size = UDim2.new(0, mainW, 0, 0)
-Main.Position = UDim2.new(0, 12, 0.5, -math.floor(mainH / 2))
-Main.BackgroundColor3 = Theme.Bg
-Main.BackgroundTransparency = 0.25
-Main.ClipsDescendants = true
-Main.BorderSizePixel = 0
-Main.Active = true
-Main.Parent = Gui
-Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 10)
-local stroke = Instance.new("UIStroke", Main)
-stroke.Color = Theme.Border
-stroke.Thickness = 1.2
-stroke.Transparency = 0.35
-tw(Main, 0.32, {Size = UDim2.new(0, mainW, 0, mainH), BackgroundTransparency = 0}, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
-
-local TB = Instance.new("Frame")
-TB.Size = UDim2.new(1, 0, 0, 32)
-TB.BackgroundColor3 = Theme.Top
-TB.BorderSizePixel = 0
-TB.Parent = Main
-Instance.new("UICorner", TB).CornerRadius = UDim.new(0, 10)
-
-local Title = Instance.new("TextLabel")
-Title.Size = UDim2.new(1, -68, 1, 0)
-Title.Position = UDim2.new(0, 10, 0, 0)
-Title.BackgroundTransparency = 1
-Title.Text = "tau mini+ · " .. Theme.Name
-Title.TextColor3 = Theme.Text
-Title.Font = Enum.Font.GothamBold
-Title.TextSize = 11
-Title.TextTruncate = Enum.TextTruncate.AtEnd
-Title.TextXAlignment = Enum.TextXAlignment.Left
-Title.Parent = TB
-
-local MinB = Instance.new("TextButton")
-MinB.Size = UDim2.new(0, 26, 0, 24)
-MinB.Position = UDim2.new(1, -58, 0, 4)
-MinB.BackgroundColor3 = Theme.Tab
-MinB.Text = "-"
-MinB.TextColor3 = Color3.new(1, 1, 1)
-MinB.Font = Enum.Font.GothamBold
-MinB.TextSize = 15
-MinB.Parent = TB
-Instance.new("UICorner", MinB).CornerRadius = UDim.new(0, 6)
-
-local ClB = Instance.new("TextButton")
-ClB.Size = UDim2.new(0, 26, 0, 24)
-ClB.Position = UDim2.new(1, -29, 0, 4)
-ClB.BackgroundColor3 = Theme.Accent
-ClB.Text = "×"
-ClB.TextColor3 = Color3.new(1, 1, 1)
-ClB.Font = Enum.Font.GothamBold
-ClB.TextSize = 14
-ClB.Parent = TB
-Instance.new("UICorner", ClB).CornerRadius = UDim.new(0, 6)
-
-local TabBar = Instance.new("Frame")
-TabBar.Size = UDim2.new(1, -12, 0, 26)
-TabBar.Position = UDim2.new(0, 6, 0, 36)
-TabBar.BackgroundColor3 = Theme.Tab
-TabBar.BorderSizePixel = 0
-TabBar.Parent = Main
-Instance.new("UICorner", TabBar).CornerRadius = UDim.new(0, 6)
-local tabLay = Instance.new("UIListLayout", TabBar)
-tabLay.FillDirection = Enum.FillDirection.Horizontal
-tabLay.Padding = UDim.new(0, 4)
-
-local function mkTab(name)
-    local b = Instance.new("TextButton")
-    b.Size = UDim2.new(0.2, -4, 1, -4)
-    b.BackgroundColor3 = Theme.Tab
-    b.Text = name
-    b.TextColor3 = Color3.fromRGB(180, 195, 190)
-    b.Font = Enum.Font.GothamBold
-    b.TextSize = 10
-    b.TextTruncate = Enum.TextTruncate.AtEnd
-    b.Parent = TabBar
-    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
-    return b
+local UI = {}
+UI.Main = Instance.new("Frame")
+UI.Main.Size = UDim2.new(0, mainW, 0, 0)
+UI.Main.Position = UDim2.new(0, 12, 0.5, -math.floor(mainH / 2))
+UI.Main.BackgroundColor3 = Theme.Bg
+UI.Main.BackgroundTransparency = 0.25
+UI.Main.ClipsDescendants = true
+UI.Main.BorderSizePixel = 0
+UI.Main.Active = true
+UI.Main.Visible = false
+UI.Main.Parent = Gui
+Instance.new("UICorner", UI.Main).CornerRadius = UDim.new(0, 10)
+do
+    local st = Instance.new("UIStroke", UI.Main)
+    st.Color = Theme.Border; st.Thickness = 1.2; st.Transparency = 0.35
 end
 
-local T1 = mkTab("主页")
-local T2 = mkTab("物品")
-local T3 = mkTab("传送")
-local T5 = mkTab("好玩")
-local T4 = mkTab("储存")
+-- Disasters Studio 启动加载界面
+UI.Loader = Instance.new("Frame", Gui)
+UI.Loader.Size = UDim2.new(0, loadW, 0, 0)
+UI.Loader.Position = UDim2.new(0.5, -math.floor(loadW / 2), 0.5, -math.floor(loadH / 2))
+UI.Loader.BackgroundColor3 = Theme.Bg
+UI.Loader.BackgroundTransparency = 0.2
+UI.Loader.ClipsDescendants = true
+UI.Loader.BorderSizePixel = 0
+UI.Loader.ZIndex = 20
+Instance.new("UICorner", UI.Loader).CornerRadius = UDim.new(0, 12)
+do
+    local ls = Instance.new("UIStroke", UI.Loader)
+    ls.Color = Theme.Border; ls.Thickness = 1.5; ls.Transparency = 0.25
 
-local Content = Instance.new("Frame")
-Content.Size = UDim2.new(1, -12, 1, -70)
-Content.Position = UDim2.new(0, 6, 0, 66)
-Content.BackgroundTransparency = 1
-Content.Parent = Main
+    local lt = Instance.new("TextLabel", UI.Loader)
+    lt.Size = UDim2.new(1, -24, 0, 26); lt.Position = UDim2.new(0, 14, 0, 14)
+    lt.BackgroundTransparency = 1; lt.Text = "Disasters Studio"; lt.TextColor3 = Theme.Text
+    lt.Font = Enum.Font.GothamBold; lt.TextSize = 17; lt.TextXAlignment = Enum.TextXAlignment.Left
 
-local Pages = {}
-local function mkPage(name)
-    local p = Instance.new("ScrollingFrame")
-    p.Name = name
-    p.Size = UDim2.new(1, 0, 1, 0)
-    p.BackgroundTransparency = 1
-    p.BorderSizePixel = 0
-    p.ScrollBarThickness = 4
-    p.ScrollingEnabled = true
-    p.CanvasSize = UDim2.new(0, 0, 0, 460)
-    p.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    p.Visible = false
-    p.Parent = Content
-    local pad = Instance.new("UIPadding", p)
-    pad.PaddingBottom = UDim.new(0, 16)
+    local lsub = Instance.new("TextLabel", UI.Loader)
+    lsub.Size = UDim2.new(1, -24, 0, 16); lsub.Position = UDim2.new(0, 14, 0, 40)
+    lsub.BackgroundTransparency = 1; lsub.Text = Theme.Name .. " · tau mini+"; lsub.TextColor3 = Color3.fromRGB(180, 195, 200)
+    lsub.Font = Enum.Font.Gotham; lsub.TextSize = 11; lsub.TextXAlignment = Enum.TextXAlignment.Left
+
+    UI.LStep = Instance.new("TextLabel", UI.Loader)
+    UI.LStep.Size = UDim2.new(1, -76, 0, 16); UI.LStep.Position = UDim2.new(0, 14, 0, 62)
+    UI.LStep.BackgroundTransparency = 1; UI.LStep.Text = "正在加载组件..."; UI.LStep.TextColor3 = Color3.fromRGB(148, 163, 184)
+    UI.LStep.Font = Enum.Font.Gotham; UI.LStep.TextSize = 11; UI.LStep.TextXAlignment = Enum.TextXAlignment.Left
+
+    UI.LPct = Instance.new("TextLabel", UI.Loader)
+    UI.LPct.Size = UDim2.new(1, -28, 0, 16); UI.LPct.Position = UDim2.new(0, 14, 0, 62)
+    UI.LPct.BackgroundTransparency = 1; UI.LPct.Text = "0%"; UI.LPct.TextColor3 = Theme.Text
+    UI.LPct.Font = Enum.Font.GothamBold; UI.LPct.TextSize = 11; UI.LPct.TextXAlignment = Enum.TextXAlignment.Right
+
+    local ltrack = Instance.new("Frame", UI.Loader)
+    ltrack.Size = UDim2.new(1, -28, 0, 8); ltrack.Position = UDim2.new(0, 14, 0, 86)
+    ltrack.BackgroundColor3 = Theme.Tab; ltrack.BorderSizePixel = 0
+    Instance.new("UICorner", ltrack).CornerRadius = UDim.new(1, 0)
+
+    UI.LFill = Instance.new("Frame", ltrack)
+    UI.LFill.Size = UDim2.new(0, 0, 1, 0); UI.LFill.BackgroundColor3 = Theme.Accent; UI.LFill.BorderSizePixel = 0
+    Instance.new("UICorner", UI.LFill).CornerRadius = UDim.new(1, 0)
+end
+tw(UI.Loader, 0.28, {Size = UDim2.new(0, loadW, 0, loadH), BackgroundTransparency = 0}, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+
+-- Title Bar
+UI.TB = Instance.new("Frame", UI.Main)
+UI.TB.Size = UDim2.new(1, 0, 0, 32); UI.TB.BackgroundColor3 = Theme.Top; UI.TB.BorderSizePixel = 0
+Instance.new("UICorner", UI.TB).CornerRadius = UDim.new(0, 10)
+
+UI.Title = Instance.new("TextLabel", UI.TB)
+UI.Title.Size = UDim2.new(1, -68, 1, 0); UI.Title.Position = UDim2.new(0, 10, 0, 0)
+UI.Title.BackgroundTransparency = 1; UI.Title.Text = "tau mini+ · " .. Theme.Name; UI.Title.TextColor3 = Theme.Text
+UI.Title.Font = Enum.Font.GothamBold; UI.Title.TextSize = 11; UI.Title.TextTruncate = Enum.TextTruncate.AtEnd; UI.Title.TextXAlignment = Enum.TextXAlignment.Left
+
+UI.MinB = Instance.new("TextButton", UI.TB)
+UI.MinB.Size = UDim2.new(0, 26, 0, 24); UI.MinB.Position = UDim2.new(1, -58, 0, 4)
+UI.MinB.BackgroundColor3 = Theme.Tab; UI.MinB.Text = "-"; UI.MinB.TextColor3 = Color3.new(1, 1, 1)
+UI.MinB.Font = Enum.Font.GothamBold; UI.MinB.TextSize = 15
+Instance.new("UICorner", UI.MinB).CornerRadius = UDim.new(0, 6)
+
+UI.ClB = Instance.new("TextButton", UI.TB)
+UI.ClB.Size = UDim2.new(0, 26, 0, 24); UI.ClB.Position = UDim2.new(1, -29, 0, 4)
+UI.ClB.BackgroundColor3 = Theme.Accent; UI.ClB.Text = "×"; UI.ClB.TextColor3 = Color3.new(1, 1, 1)
+UI.ClB.Font = Enum.Font.GothamBold; UI.ClB.TextSize = 14
+Instance.new("UICorner", UI.ClB).CornerRadius = UDim.new(0, 6)
+
+UI.TabBar = Instance.new("Frame", UI.Main)
+UI.TabBar.Size = UDim2.new(1, -12, 0, 26); UI.TabBar.Position = UDim2.new(0, 6, 0, 36)
+UI.TabBar.BackgroundColor3 = Theme.Tab; UI.TabBar.BorderSizePixel = 0
+Instance.new("UICorner", UI.TabBar).CornerRadius = UDim.new(0, 6)
+do
+    local tl = Instance.new("UIListLayout", UI.TabBar)
+    tl.FillDirection = Enum.FillDirection.Horizontal; tl.Padding = UDim.new(0, 4)
+end
+
+UI.Content = Instance.new("Frame", UI.Main)
+UI.Content.Size = UDim2.new(1, -12, 1, -70); UI.Content.Position = UDim2.new(0, 6, 0, 66); UI.Content.BackgroundTransparency = 1
+
+local Tabs, Pages = {}, {}
+local function mkTab(name)
+    local b = Instance.new("TextButton", UI.TabBar)
+    b.Size = UDim2.new(0.2, -4, 1, -4); b.BackgroundColor3 = Theme.Tab; b.Text = name
+    b.TextColor3 = Color3.fromRGB(180, 195, 190); b.Font = Enum.Font.GothamBold; b.TextSize = 10; b.TextTruncate = Enum.TextTruncate.AtEnd
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
+    Tabs[name] = b
+    return b
+end
+local function mkPage(name, canvasH)
+    local p = Instance.new("ScrollingFrame", UI.Content)
+    p.Name = name; p.Size = UDim2.new(1, 0, 1, 0); p.BackgroundTransparency = 1; p.BorderSizePixel = 0
+    p.ScrollBarThickness = 4; p.ScrollingEnabled = true
+    p.CanvasSize = UDim2.new(0, 0, 0, canvasH or 460); p.AutomaticCanvasSize = Enum.AutomaticSize.Y; p.Visible = false
+    Instance.new("UIPadding", p).PaddingBottom = UDim.new(0, 16)
     Pages[name] = p
     return p
 end
 
 local function mkL(par, y, text, col)
-    local l = Instance.new("TextLabel")
-    l.Size = UDim2.new(1, 0, 0, 16)
-    l.Position = UDim2.new(0, 0, 0, y)
-    l.BackgroundTransparency = 1
-    l.Text = text
-    l.TextColor3 = col or Color3.fromRGB(210, 220, 215)
-    l.Font = Enum.Font.Gotham
-    l.TextSize = 11
-    l.TextXAlignment = Enum.TextXAlignment.Left
-    l.Parent = par
+    local l = Instance.new("TextLabel", par)
+    l.Size = UDim2.new(1, 0, 0, 16); l.Position = UDim2.new(0, 0, 0, y); l.BackgroundTransparency = 1
+    l.Text = text; l.TextColor3 = col or Color3.fromRGB(210, 220, 215)
+    l.Font = Enum.Font.Gotham; l.TextSize = 11; l.TextXAlignment = Enum.TextXAlignment.Left; l.TextTruncate = Enum.TextTruncate.AtEnd
     return l
 end
 
-local function mkTog(par, y, text, on)
-    local row = Instance.new("Frame")
-    row.Size = UDim2.new(1, 0, 0, 22)
-    row.Position = UDim2.new(0, 0, 0, y)
-    row.BackgroundTransparency = 1
-    row.Parent = par
-    local lb = Instance.new("TextLabel")
-    lb.Size = UDim2.new(1, -44, 1, 0)
-    lb.BackgroundTransparency = 1
-    lb.Text = text
-    lb.TextColor3 = Color3.fromRGB(228, 235, 232)
-    lb.Font = Enum.Font.Gotham
-    lb.TextSize = 11
-    lb.TextXAlignment = Enum.TextXAlignment.Left
-    lb.Parent = row
-    local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(0, 38, 0, 16)
-    btn.Position = UDim2.new(1, -38, 0.5, -8)
-    btn.BackgroundColor3 = on and Theme.On or Color3.fromRGB(55, 65, 62)
-    btn.Text = ""
-    btn.Parent = row
+local Togs = {}
+local function mkTog(par, y, key, text)
+    local on = C[key]
+    local row = Instance.new("Frame", par)
+    row.Size = UDim2.new(1, 0, 0, 22); row.Position = UDim2.new(0, 0, 0, y); row.BackgroundTransparency = 1
+    local lb = Instance.new("TextLabel", row)
+    lb.Size = UDim2.new(1, -44, 1, 0); lb.BackgroundTransparency = 1; lb.Text = text
+    lb.TextColor3 = Color3.fromRGB(228, 235, 232); lb.Font = Enum.Font.Gotham; lb.TextSize = 11; lb.TextXAlignment = Enum.TextXAlignment.Left; lb.TextTruncate = Enum.TextTruncate.AtEnd
+    local btn = Instance.new("TextButton", row)
+    btn.Size = UDim2.new(0, 38, 0, 16); btn.Position = UDim2.new(1, -38, 0.5, -8)
+    btn.BackgroundColor3 = on and Theme.On or Color3.fromRGB(55, 65, 62); btn.Text = ""
     Instance.new("UICorner", btn).CornerRadius = UDim.new(1, 0)
-    local kn = Instance.new("Frame")
-    kn.Size = UDim2.new(0, 12, 0, 12)
-    kn.Position = on and UDim2.new(1, -14, 0.5, -6) or UDim2.new(0, 2, 0.5, -6)
-    kn.BackgroundColor3 = Color3.new(1, 1, 1)
-    kn.Parent = btn
+    local kn = Instance.new("Frame", btn)
+    kn.Size = UDim2.new(0, 12, 0, 12); kn.Position = on and UDim2.new(1, -14, 0.5, -6) or UDim2.new(0, 2, 0.5, -6); kn.BackgroundColor3 = Color3.new(1, 1, 1)
     Instance.new("UICorner", kn).CornerRadius = UDim.new(1, 0)
+    Togs[key] = {btn = btn, kn = kn}
     return btn, kn
 end
 
-local function setTog(btn, kn, on)
-    if not btn or not kn then return end
-    local targetCol = on and Theme.On or Color3.fromRGB(55, 65, 62)
-    local targetPos = on and UDim2.new(1, -14, 0.5, -6) or UDim2.new(0, 2, 0.5, -6)
-    tw(btn, 0.18, {BackgroundColor3 = targetCol}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-    tw(kn, 0.18, {Position = targetPos}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local function setTog(key, on)
+    local t = Togs[key]
+    if not t then return end
+    tw(t.btn, 0.18, {BackgroundColor3 = on and Theme.On or Color3.fromRGB(55, 65, 62)})
+    tw(t.kn, 0.18, {Position = on and UDim2.new(1, -14, 0.5, -6) or UDim2.new(0, 2, 0.5, -6)})
 end
 
 local function mkBtn(par, y, text, col)
     local baseCol = col or Color3.fromRGB(30, 58, 47)
-    local b = Instance.new("TextButton")
-    b.Size = UDim2.new(1, 0, 0, 25)
-    b.Position = UDim2.new(0, 0, 0, y)
-    b.BackgroundColor3 = baseCol
-    b.AutoButtonColor = false
-    b.Text = text
-    b.TextColor3 = Color3.new(1, 1, 1)
-    b.Font = Enum.Font.GothamBold
-    b.TextSize = 11
-    b.Parent = par
+    local b = Instance.new("TextButton", par)
+    b.Size = UDim2.new(1, 0, 0, 25); b.Position = UDim2.new(0, 0, 0, y)
+    b.BackgroundColor3 = baseCol; b.AutoButtonColor = false; b.Text = text; b.TextColor3 = Color3.new(1, 1, 1)
+    b.Font = Enum.Font.GothamBold; b.TextSize = 11
     Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-    b.MouseButton1Down:Connect(function()
-        tw(b, 0.08, {BackgroundColor3 = baseCol:Lerp(Color3.new(1, 1, 1), 0.18)})
-    end)
-    b.MouseButton1Up:Connect(function()
-        tw(b, 0.16, {BackgroundColor3 = baseCol})
-    end)
+    b.MouseButton1Down:Connect(function() tw(b, 0.08, {BackgroundColor3 = baseCol:Lerp(Color3.new(1, 1, 1), 0.18)}) end)
+    b.MouseButton1Up:Connect(function() tw(b, 0.16, {BackgroundColor3 = baseCol}) end)
     return b
 end
 
--- Page 1: 主页 (清晰分组状态)
-local P1 = mkPage("主页")
-P1.CanvasSize = UDim2.new(0, 0, 0, 470)
-local StatusL = mkL(P1, 0, "状态: 关闭 | 模式: Standard", Color3.fromRGB(255, 110, 110))
-local FragL = mkL(P1, 18, "血月碎片: 地图 0 | 本局 0 | 大厅 0/5", Color3.fromRGB(254, 215, 170))
-local GlassL = mkL(P1, 36, "神秘眼镜: 无 | Idol: 0 | 钥匙: 0", Color3.fromRGB(165, 243, 252))
-local HopL = mkL(P1, 54, "换服状态: 待命", Color3.fromRGB(147, 197, 253))
+mkTab("主页"); mkTab("物品"); mkTab("传送"); mkTab("好玩"); mkTab("储存")
+local P1 = mkPage("主页", 600)
+local P2 = mkPage("物品", 340)
+local P3 = mkPage("传送", 380)
+local P5 = mkPage("好玩", 340)
+local P4 = mkPage("储存", 260)
 
-local Auto_tr, Auto_th = mkTog(P1, 78, "Auto 自动捡取", C.Auto)
-local Only_tr, Only_th = mkTog(P1, 102, "只捡碎片 (关=也捡眼镜招Chad)", C.OnlyFrag)
-local Idol_tr, Idol_th = mkTog(P1, 126, "自动捡 Idol (避开 Cursed)", C.AutoIdol)
-local FB_tr, FB_th = mkTog(P1, 150, "Fullbright (夜视去血月暗光)", C.Fullbright)
-local ESP_tr, ESP_th = mkTog(P1, 174, "物品 ESP 高亮", C.ESP)
-local Tw_tr, Tw_th = mkTog(P1, 198, "Tween 平滑移动 (丝滑防拉回)", C.TweenMove)
-local Hop_tr, Hop_th = mkTog(P1, 222, "空图快速换服 (过滤同服)", C.AutoHop)
-local Skip_tr, Skip_th = mkTog(P1, 246, "无碎片跳过覆盖模式 (带保底)", C.SkipSpecialMode)
-local AFK_tr, AFK_th = mkTog(P1, 270, "Anti-AFK 防踢", C.AFK)
-local Rej_tr, Rej_th = mkTog(P1, 294, "断线重进 (有碎片会锁)", C.Rejoin)
+local L = {}
+-- Page 1: 主页
+L.Status = mkL(P1, 0, "状态: 关闭 | 模式: Standard", Color3.fromRGB(255, 110, 110))
+L.Frag = mkL(P1, 18, "血月碎片: 地图 0 | 本局 0 | 大厅 0/5", Color3.fromRGB(254, 215, 170))
+L.Glass = mkL(P1, 36, "神秘眼镜: 无 | Chad: 无 | Idol: 0", Color3.fromRGB(165, 243, 252))
+L.Hop = mkL(P1, 54, "换服状态: 待命", Color3.fromRGB(147, 197, 253))
+L.Hazard = mkL(P1, 72, "最近危险源: 安全 (未发现龙卷风)", Color3.fromRGB(134, 239, 172))
 
-local ShelB = mkBtn(P1, 324, "先拿钥匙 → 传送避难所", Color3.fromRGB(30, 64, 50))
-local ResetB = mkBtn(P1, 354, "进入下一局 (清本局锁保留大厅)", Color3.fromRGB(55, 65, 81))
-local HopNowB = mkBtn(P1, 384, "安全换服 (若无碎片且未达保底)", Color3.fromRGB(153, 27, 27))
-mkL(P1, 416, "防坑规则: 有碎片/眼镜锁 或 大厅>=1/5 绝对不跳", Color3.fromRGB(251, 191, 36))
+local B = {}
+mkTog(P1, 96, "Auto", "Auto 自动捡取")
+mkTog(P1, 120, "OnlyFrag", "只捡碎片 (关=也捡眼镜招Chad)")
+mkTog(P1, 144, "AutoIdol", "自动捡 Idol (避开 Cursed)")
+mkTog(P1, 168, "Fullbright", "Fullbright (夜视去血月暗光)")
+mkTog(P1, 192, "ESP", "物品/Chad ESP + 距离标签")
+mkTog(P1, 216, "TweenMove", "Tween 平滑移动 (丝滑防拉回)")
+mkTog(P1, 240, "Noclip", "穿墙 Noclip (进废墟拿碎片)")
+mkTog(P1, 264, "InfJump", "无限连跳 InfJump (避风防跌落)")
+mkTog(P1, 288, "SpeedBoost", "疾跑加速 (WalkSpeed = 32)")
+mkTog(P1, 312, "AutoDodge", "自动避风 AutoDodge (危险自动升空)")
+mkTog(P1, 336, "SafePad", "高空安全观战台 (生成浮空玻璃台)")
+mkTog(P1, 360, "AutoHop", "空图快速换服 (过滤同服)")
+mkTog(P1, 384, "AutoReload", "换服自动续跑脚本 (Loadstring)")
+mkTog(P1, 408, "SkipSpecialMode", "无碎片跳过覆盖模式 (带保底)")
+mkTog(P1, 432, "AFK", "Anti-AFK 防踢")
+mkTog(P1, 456, "Rejoin", "断线重进 (有碎片/Chad锁)")
 
--- Page 2: 地图物品清单
-local P2 = mkPage("地图物品")
-P2.CanvasSize = UDim2.new(0, 0, 0, 360)
+B.Shel = mkBtn(P1, 486, "先拿钥匙 → 传送避难所", Color3.fromRGB(30, 64, 50))
+B.Reset = mkBtn(P1, 516, "进入下一局 (清本局锁保留大厅)", Color3.fromRGB(55, 65, 81))
+B.HopNow = mkBtn(P1, 546, "安全换服 (若无碎片且未达保底)", Color3.fromRGB(153, 27, 27))
+mkL(P1, 578, "防坑规则: 有碎片/眼镜/Chad 或 大厅>=1/5 绝对不跳", Color3.fromRGB(251, 191, 36))
+
+-- Page 2: 物品清单
 mkL(P2, 0, "=== 当前地图扫描清单 ===", Color3.fromRGB(251, 191, 36))
-local RadarFragL = mkL(P2, 22, "血月碎片: 0 个", Color3.fromRGB(252, 165, 165))
-local RadarGlassL = mkL(P2, 42, "神秘眼镜: 0 个", Color3.fromRGB(103, 232, 249))
-local RadarIdolL = mkL(P2, 62, "Idol / Cursed: 0 / 0", Color3.fromRGB(196, 181, 253))
-local RadarKeyL = mkL(P2, 82, "钥匙 / 避难所: 0 / 检测中", Color3.fromRGB(134, 239, 172))
-local RadarLootL = mkL(P2, 102, "普通物资点: 0 个 (判断已刷新)", Color3.fromRGB(209, 213, 219))
-local RadarModeL = mkL(P2, 122, "当前模式: Standard (可刷碎片)", Color3.fromRGB(147, 197, 253))
-local ScanNowB = mkBtn(P2, 152, "立即全图扫描", Color3.fromRGB(30, 64, 50))
+L.RFrag = mkL(P2, 22, "血月碎片: 0 个", Color3.fromRGB(252, 165, 165))
+L.RGlass = mkL(P2, 42, "神秘眼镜: 0 个", Color3.fromRGB(103, 232, 249))
+L.RChad = mkL(P2, 62, "Chad Boss: 未出现", Color3.fromRGB(253, 224, 71))
+L.RIdol = mkL(P2, 82, "Idol / Cursed: 0 / 0", Color3.fromRGB(196, 181, 253))
+L.RKey = mkL(P2, 102, "钥匙数量: 0", Color3.fromRGB(134, 239, 172))
+L.RLoot = mkL(P2, 122, "普通物资点: 0 个", Color3.fromRGB(209, 213, 219))
+L.RHazard = mkL(P2, 142, "最近危险源: 安全", Color3.fromRGB(253, 186, 116))
+L.RMode = mkL(P2, 162, "当前模式: Standard (可刷碎片)", Color3.fromRGB(147, 197, 253))
+B.ScanNow = mkBtn(P2, 192, "立即全图扫描", Color3.fromRGB(30, 64, 50))
 
 -- Page 3: 传送/求救
-local P3 = mkPage("传送/求救")
-P3.CanvasSize = UDim2.new(0, 0, 0, 380)
-local Help_tr, Help_th = mkTog(P3, 0, "自动 CallForHelp", C.AutoHelp)
-local HelpNowB = mkBtn(P3, 26, "立即 CallForHelp", Color3.fromRGB(127, 29, 29))
-local HelpL = mkL(P3, 56, "求救: 待命", Color3.fromRGB(147, 197, 253))
-mkL(P3, 78, "玩家列表 (点击传送):", Color3.fromRGB(251, 191, 36))
-local PlrF = Instance.new("ScrollingFrame")
-PlrF.Size = UDim2.new(1, 0, 0, 180)
-PlrF.Position = UDim2.new(0, 0, 0, 98)
-PlrF.BackgroundColor3 = Color3.fromRGB(22, 30, 28)
-PlrF.BorderSizePixel = 0
-PlrF.ScrollBarThickness = 3
-PlrF.Parent = P3
-Instance.new("UICorner", PlrF).CornerRadius = UDim.new(0, 6)
-Instance.new("UIListLayout", PlrF).Padding = UDim.new(0, 2)
-local RefPlrB = mkBtn(P3, 286, "刷新玩家列表", Color3.fromRGB(30, 58, 47))
+mkTog(P3, 0, "AutoHelp", "自动 CallForHelp")
+B.HelpNow = mkBtn(P3, 26, "立即 CallForHelp", Color3.fromRGB(127, 29, 29))
+L.Help = mkL(P3, 56, "求救: 待命", Color3.fromRGB(147, 197, 253))
+mkL(P3, 78, "玩家列表 (点击平滑传送):", Color3.fromRGB(251, 191, 36))
+UI.PlrF = Instance.new("ScrollingFrame", P3)
+UI.PlrF.Size = UDim2.new(1, 0, 0, 180); UI.PlrF.Position = UDim2.new(0, 0, 0, 98)
+UI.PlrF.BackgroundColor3 = Color3.fromRGB(22, 30, 28); UI.PlrF.BorderSizePixel = 0; UI.PlrF.ScrollBarThickness = 3
+Instance.new("UICorner", UI.PlrF).CornerRadius = UDim.new(0, 6)
+Instance.new("UIListLayout", UI.PlrF).Padding = UDim.new(0, 2)
+B.RefPlr = mkBtn(P3, 286, "刷新玩家列表", Color3.fromRGB(30, 58, 47))
 
 -- Page 4: 储存
-local P4 = mkPage("储存")
-P4.CanvasSize = UDim2.new(0, 0, 0, 280)
-mkL(P4, 0, "保存 / 读取圣诞版配置", Color3.fromRGB(147, 197, 253))
-local SaveB = mkBtn(P4, 24, "保存设置", Color3.fromRGB(22, 163, 74))
-local LoadB = mkBtn(P4, 56, "读取储存", Color3.fromRGB(30, 64, 50))
-local SaveL = mkL(P4, 90, "储存: 未操作")
+mkL(P4, 0, "配置存档 & 远程 Loadstring", Color3.fromRGB(147, 197, 253))
+B.Save = mkBtn(P4, 24, "保存设置", Color3.fromRGB(22, 163, 74))
+B.Load = mkBtn(P4, 56, "读取储存", Color3.fromRGB(30, 64, 50))
+B.CopyUrl = mkBtn(P4, 88, "复制 Loadstring 命令", Color3.fromRGB(37, 99, 235))
+B.ResetCfg = mkBtn(P4, 120, "恢复默认设置", Color3.fromRGB(127, 29, 29))
+L.Save = mkL(P4, 154, "储存: 未操作")
 
--- Page 5: 好玩 (黑洞吸方块 / 人形龙卷风 / 低重力 / 彩虹旋风)
-local P5 = mkPage("好玩")
-P5.CanvasSize = UDim2.new(0, 0, 0, 320)
-mkL(P5, 0, "=== 趣味物理娱乐 (自动保护碎片/眼镜/玩家) ===", Color3.fromRGB(251, 191, 36))
-local FunStatL = mkL(P5, 18, "已捕获可吸散落方块: 0 | 半径: 110", Color3.fromRGB(196, 181, 253))
-local BH_tr, BH_th = mkTog(P5, 42, "黑洞吸方块 (头顶旋涡吞噬)", C.BlackHole)
-local TN_tr, TN_th = mkTog(P5, 68, "人形龙卷风 (方块绕身螺旋升天)", C.PartTornado)
-local LG_tr, LG_th = mkTog(P5, 94, "低重力月球模式 (Gravity=48)", C.LowGravity)
-local SR_tr, SR_th = mkTog(P5, 120, "彩虹拖尾 + 角色小旋风自转", C.SpinRainbow)
-local FN_tr, FN_th = mkTog(P5, 146, "本地 3D 迷你旋风漏斗云特效", C.FakeNado)
-local ShockB = mkBtn(P5, 180, "💥 震波弹飞周围所有方块", Color3.fromRGB(147, 51, 234))
-local RadUpB = mkBtn(P5, 212, "扩大吸物半径 (+30 Studs, 最高 220)", Color3.fromRGB(30, 64, 50))
-local RadDnB = mkBtn(P5, 244, "缩小吸物半径 (-30 Studs, 最低 50)", Color3.fromRGB(55, 65, 81))
+-- Page 5: 好玩
+mkL(P5, 0, "=== 趣味物理娱乐 (已保护碎片/眼镜/Chad/玩家) ===", Color3.fromRGB(251, 191, 36))
+L.FunStat = mkL(P5, 18, "已捕获散落方块: 0 | 半径: 110", Color3.fromRGB(196, 181, 253))
+mkTog(P5, 42, "BlackHole", "黑洞吸方块 (头顶旋涡吞噬)")
+mkTog(P5, 68, "PartTornado", "人形龙卷风 (方块绕身螺旋升天)")
+mkTog(P5, 94, "LowGravity", "低重力月球模式 (Gravity=48)")
+mkTog(P5, 120, "SpinRainbow", "彩虹拖尾 + 角色小旋风自转")
+mkTog(P5, 146, "FakeNado", "本地 3D 迷你旋风漏斗云特效")
+B.Shock = mkBtn(P5, 180, "💥 震波弹飞周围所有方块", Color3.fromRGB(147, 51, 234))
+B.RadUp = mkBtn(P5, 212, "扩大吸物半径 (+30 Studs, 最高 220)", Color3.fromRGB(30, 64, 50))
+B.RadDn = mkBtn(P5, 244, "缩小吸物半径 (-30 Studs, 最低 50)", Color3.fromRGB(55, 65, 81))
 
 local function applyToggles()
-    setTog(Auto_tr, Auto_th, C.Auto)
-    setTog(Only_tr, Only_th, C.OnlyFrag)
-    setTog(Idol_tr, Idol_th, C.AutoIdol)
-    setTog(FB_tr, FB_th, C.Fullbright)
-    setTog(ESP_tr, ESP_th, C.ESP)
-    setTog(Tw_tr, Tw_th, C.TweenMove)
-    setTog(Hop_tr, Hop_th, C.AutoHop)
-    setTog(Skip_tr, Skip_th, C.SkipSpecialMode)
-    setTog(AFK_tr, AFK_th, C.AFK)
-    setTog(Rej_tr, Rej_th, C.Rejoin)
-    setTog(Help_tr, Help_th, C.AutoHelp)
-    setTog(BH_tr, BH_th, C.BlackHole)
-    setTog(TN_tr, TN_th, C.PartTornado)
-    setTog(LG_tr, LG_th, C.LowGravity)
-    setTog(SR_tr, SR_th, C.SpinRainbow)
-    setTog(FN_tr, FN_th, C.FakeNado)
+    for k in pairs(Togs) do setTog(k, C[k]) end
 end
 
 local function refPlrList()
-    for _, ch in ipairs(PlrF:GetChildren()) do
-        if ch:IsA("TextButton") then ch:Destroy() end
-    end
-    local y = 0
-    local list = {}
-    for _, pl in ipairs(Players:GetPlayers()) do
-        if pl ~= LP then table.insert(list, pl) end
-    end
+    for _, ch in ipairs(UI.PlrF:GetChildren()) do if ch:IsA("TextButton") then ch:Destroy() end end
+    local y, list = 0, {}
+    for _, pl in ipairs(Players:GetPlayers()) do if pl ~= LP then table.insert(list, pl) end end
     table.sort(list, function(a, b) return a.Name:lower() < b.Name:lower() end)
     for _, pl in ipairs(list) do
-        local b = Instance.new("TextButton")
-        b.Size = UDim2.new(1, -4, 0, 22)
-        b.BackgroundColor3 = Color3.fromRGB(35, 48, 43)
-        b.Text = "  " .. pl.Name
-        b.TextColor3 = Color3.fromRGB(228, 235, 232)
-        b.Font = Enum.Font.Gotham
-        b.TextSize = 11
-        b.TextXAlignment = Enum.TextXAlignment.Left
-        b.Parent = PlrF
+        local b = Instance.new("TextButton", UI.PlrF)
+        b.Size = UDim2.new(1, -4, 0, 22); b.BackgroundColor3 = Color3.fromRGB(35, 48, 43)
+        b.Text = "  " .. pl.Name; b.TextColor3 = Color3.fromRGB(228, 235, 232)
+        b.Font = Enum.Font.Gotham; b.TextSize = 11; b.TextXAlignment = Enum.TextXAlignment.Left
         Instance.new("UICorner", b).CornerRadius = UDim.new(0, 4)
         b.MouseButton1Click:Connect(function()
             local th = pl.Character and pl.Character:FindFirstChild("HumanoidRootPart")
-            if th then
-                tweenToCFrame(th.CFrame + Vector3.new(0, 3, 0))
-                N("已传到 " .. pl.Name)
-            end
+            if th then tweenToCFrame(th.CFrame + Vector3.new(0, 3, 0)); N("已传到 " .. pl.Name) end
         end)
         y = y + 24
     end
-    PlrF.CanvasSize = UDim2.new(0, 0, 0, math.max(y, 1))
+    UI.PlrF.CanvasSize = UDim2.new(0, 0, 0, math.max(y, 1))
 end
-RefPlrB.MouseButton1Click:Connect(function() pcall(refPlrList) end)
+B.RefPlr.MouseButton1Click:Connect(function() pcall(refPlrList) end)
 
 local function swTab(name)
     for k, p in pairs(Pages) do
@@ -617,74 +597,116 @@ local function swTab(name)
             p.Visible = false
         end
     end
-    local map = {["主页"] = T1, ["地图物品"] = T2, ["传送/求救"] = T3, ["好玩"] = T5, ["储存"] = T4}
-    for _, tb in pairs({T1, T2, T3, T5, T4}) do
-        tw(tb, 0.18, {BackgroundColor3 = Theme.Tab, TextColor3 = Color3.fromRGB(180, 195, 190)})
+    for k, tb in pairs(Tabs) do
+        tw(tb, 0.18, {
+            BackgroundColor3 = (k == name) and Theme.Accent or Theme.Tab,
+            TextColor3 = (k == name) and Color3.new(1, 1, 1) or Color3.fromRGB(180, 195, 190)
+        })
     end
-    if map[name] then
-        tw(map[name], 0.18, {BackgroundColor3 = Theme.Accent, TextColor3 = Color3.new(1, 1, 1)})
-    end
-    if name == "传送/求救" then pcall(refPlrList) end
+    if name == "传送" then pcall(refPlrList) end
 end
-
-T1.MouseButton1Click:Connect(function() swTab("主页") end)
-T2.MouseButton1Click:Connect(function() swTab("地图物品") end)
-T3.MouseButton1Click:Connect(function() swTab("传送/求救") end)
-T5.MouseButton1Click:Connect(function() swTab("好玩") end)
-T4.MouseButton1Click:Connect(function() swTab("储存") end)
+for name, tb in pairs(Tabs) do
+    tb.MouseButton1Click:Connect(function() swTab(name) end)
+end
 swTab("主页")
 
--- Dragging & Min/Close (电脑端支持 RightShift 隐显 + 手机端支持拖动缩小悬浮条)
+-- Dragging & Min/RightShift
 do
     local drag, d0, p0 = false, nil, nil
-    TB.InputBegan:Connect(function(i)
+    UI.TB.InputBegan:Connect(function(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-            drag = true; d0 = i.Position; p0 = Main.Position
+            drag = true; d0 = i.Position; p0 = UI.Main.Position
         end
     end)
-    TB.InputEnded:Connect(function(i)
+    UI.TB.InputEnded:Connect(function(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then drag = false end
     end)
-    table.insert(conns, UIS.InputChanged:Connect(function(i)
+    table.insert(S.conns, UIS.InputChanged:Connect(function(i)
         if drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
             local curVp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or vp
             local d = i.Position - d0
-            local nx = math.clamp(p0.X.Offset + d.X, 4, math.max(8, curVp.X - (isMin and minW or mainW) - 4))
-            local curHalfH = math.floor((isMin and 32 or mainH) / 2)
+            local nx = math.clamp(p0.X.Offset + d.X, 4, math.max(8, curVp.X - (S.isMin and minW or mainW) - 4))
+            local curHalfH = math.floor((S.isMin and 32 or mainH) / 2)
             local ny = math.clamp(p0.Y.Offset + d.Y, -math.floor(curVp.Y / 2) + 8, math.floor(curVp.Y / 2) - curHalfH * 2 - 8)
-            Main.Position = UDim2.new(0, nx, 0.5, ny)
+            UI.Main.Position = UDim2.new(0, nx, 0.5, ny)
         end
     end))
 end
 
-local function toggleMin()
-    isMin = not isMin
-    MinB.Text = isMin and "+" or "-"
-    Title.Text = isMin and "tau+ · 已缩小" or ("tau mini+ · " .. Theme.Name)
-    if isMin then
-        tw(Main, 0.24, {Size = UDim2.new(0, minW, 0, 32)}, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+UI.MinB.MouseButton1Click:Connect(function()
+    S.isMin = not S.isMin
+    UI.MinB.Text = S.isMin and "+" or "-"
+    UI.Title.Text = S.isMin and "tau+ · 已缩小" or ("tau mini+ · " .. Theme.Name)
+    if S.isMin then
+        tw(UI.Main, 0.24, {Size = UDim2.new(0, minW, 0, 32)}, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
         task.delay(0.18, function()
-            if isMin and not disposed then
-                TabBar.Visible = false
-                Content.Visible = false
-            end
+            if S.isMin and not S.disposed then UI.TabBar.Visible = false; UI.Content.Visible = false end
         end)
     else
-        TabBar.Visible = true
-        Content.Visible = true
-        tw(Main, 0.28, {Size = UDim2.new(0, mainW, 0, mainH)}, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+        UI.TabBar.Visible = true; UI.Content.Visible = true
+        tw(UI.Main, 0.28, {Size = UDim2.new(0, mainW, 0, mainH)}, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
     end
-end
-MinB.MouseButton1Click:Connect(toggleMin)
+end)
 
-table.insert(conns, UIS.InputBegan:Connect(function(i, gp)
-    if gp or disposed then return end
-    if i.KeyCode == Enum.KeyCode.RightShift then
-        Main.Visible = not Main.Visible
+table.insert(S.conns, UIS.InputBegan:Connect(function(i, gp)
+    if gp or S.disposed then return end
+    if i.KeyCode == Enum.KeyCode.RightShift then UI.Main.Visible = not UI.Main.Visible end
+end))
+
+-- 无限连跳 & 穿墙 & 高空安全台
+table.insert(S.conns, UIS.JumpRequest:Connect(function()
+    if S.disposed or not C.InfJump then return end
+    local hum = HUM()
+    if hum and hum.Health > 0 then
+        pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end)
     end
 end))
 
--- Fullbright
+table.insert(S.conns, RunService.Stepped:Connect(function()
+    if S.disposed then return end
+    local c = LP.Character
+    if not c then return end
+    if C.Noclip then
+        for _, p in ipairs(c:GetDescendants()) do
+            if p:IsA("BasePart") and p.CanCollide then p.CanCollide = false end
+        end
+    end
+    local hum = c:FindFirstChildOfClass("Humanoid")
+    if hum then
+        if C.SpeedBoost and hum.WalkSpeed ~= 32 then
+            pcall(function() hum.WalkSpeed = 32 end)
+        end
+    end
+end))
+
+local funFolder = Instance.new("Folder", workspace)
+funFolder.Name = "tau_fun_fx"
+local safePadPart = nil
+
+local function toggleSafePad(enable)
+    if enable then
+        local h = HRP()
+        if not h then return end
+        if not safePadPart or not safePadPart.Parent then
+            safePadPart = Instance.new("Part")
+            safePadPart.Name = "TauSafePad"
+            safePadPart.Size = Vector3.new(26, 1.5, 26)
+            safePadPart.Material = Enum.Material.ForceField
+            safePadPart.Color = Theme.Accent
+            safePadPart.Transparency = 0.28
+            safePadPart.Anchored = true
+            safePadPart.CanCollide = true
+            safePadPart.Parent = funFolder
+        end
+        safePadPart.Position = Vector3.new(h.Position.X, math.max(h.Position.Y + 72, 110), h.Position.Z)
+        tweenToCFrame(CFrame.new(safePadPart.Position + Vector3.new(0, 4, 0)))
+        N("已升空至高空安全观战台")
+    else
+        if safePadPart then pcall(function() safePadPart:Destroy() end) safePadPart = nil end
+    end
+end
+
+-- Fullbright & Lobby/Mode readers
 local function applyFullbright()
     if not C.Fullbright then return end
     pcall(function()
@@ -696,22 +718,16 @@ local function applyFullbright()
     end)
 end
 
--- 检查 UI 节点及其祖先是否真正可见（避免读取到隐藏的 5/5 或 0 remaining 占位文本）
 local function isGuiVisible(obj, stopAt)
     local cur = obj
     while cur and cur ~= stopAt do
-        if cur:IsA("GuiObject") and not cur.Visible then
-            return false
-        end
-        if cur:IsA("LayerCollector") and not cur.Enabled then
-            return false
-        end
+        if cur:IsA("GuiObject") and not cur.Visible then return false end
+        if cur:IsA("LayerCollector") and not cur.Enabled then return false end
         cur = cur.Parent
     end
     return true
 end
 
--- 大厅 Tartarus 预测 & 当前模式读取（严格防误判 5/5）
 local function readLobbyFrag()
     pcall(function()
         local lobby = workspace:FindFirstChild("Lobby")
@@ -726,38 +742,26 @@ local function readLobbyFrag()
                 if tx ~= "" then
                     local low = string.lower(tx)
                     local a, b = string.match(tx, "(%d+)%s*/%s*(%d+)")
-                    if a and b and tonumber(b) == NEED_FRAG then
+                    if a and b and tonumber(b) == S.NEED_FRAG then
                         local na = tonumber(a)
-                        if na and na >= 0 and na <= NEED_FRAG then
-                            foundFrag = na
-                            break
-                        end
+                        if na and na >= 0 and na <= S.NEED_FRAG then foundFrag = na break end
                     end
                     if string.find(low, "remain", 1, true) or string.find(tx, "剩余", 1, true) or string.find(tx, "还差", 1, true) then
                         local n = tonumber(string.match(tx, "(%d+)"))
-                        if n and n >= 1 and n <= NEED_FRAG then
-                            foundFrag = NEED_FRAG - n
-                            break
-                        elseif n == 0 and (string.find(low, "unlock", 1, true) or string.find(tx, "解锁", 1, true)) then
-                            foundFrag = NEED_FRAG
-                            break
-                        end
+                        if n and n >= 1 and n <= S.NEED_FRAG then foundFrag = S.NEED_FRAG - n break
+                        elseif n == 0 and (string.find(low, "unlock", 1, true) or string.find(tx, "解锁", 1, true)) then foundFrag = S.NEED_FRAG break end
                     end
                 elseif c:IsA("IntValue") or c:IsA("NumberValue") then
                     local nm = string.lower(c.Name)
                     if (string.find(nm, "frag", 1, true) or string.find(nm, "count", 1, true) or string.find(nm, "cur", 1, true))
                         and not string.find(nm, "max", 1, true) and not string.find(nm, "need", 1, true) and not string.find(nm, "req", 1, true) then
                         local n = tonumber(c.Value)
-                        if n and n >= 0 and n <= NEED_FRAG then
-                            foundFrag = n
-                        end
+                        if n and n >= 0 and n <= S.NEED_FRAG then foundFrag = n end
                     end
                 end
             end
         end
-        if foundFrag ~= nil then
-            serverFrag = foundFrag
-        end
+        if foundFrag ~= nil then S.serverFrag = foundFrag end
     end)
 end
 
@@ -777,12 +781,12 @@ local function detectCurrentMode()
         end
     end)
     if detected then
-        currentModeName = detected
-        isSpecialMode = inL(detected, SpecialNoFragModes)
+        S.modeName = detected
+        S.isSpecial = inL(detected, Lists.SpecialModes)
     end
 end
 
--- 扫描与 ESP
+-- ESP + 距离标签
 local espFolder = Instance.new("Folder", Gui)
 espFolder.Name = "tau_esp"
 
@@ -790,16 +794,31 @@ local function clrESP()
     for _, c in ipairs(espFolder:GetChildren()) do c:Destroy() end
 end
 
-local function addESP(o, col)
+local function addESP(o, col, tagText)
     local part = best(o)
     if not part then return end
     pcall(function()
-        local hl = Instance.new("Highlight")
+        local hl = Instance.new("Highlight", espFolder)
         hl.Adornee = o:IsA("Model") and o or part
-        hl.FillColor = col
-        hl.OutlineColor = col
-        hl.FillTransparency = 0.55
-        hl.Parent = espFolder
+        hl.FillColor = col; hl.OutlineColor = col; hl.FillTransparency = 0.55
+        if C.ESPLabels then
+            local h = HRP()
+            local dist = h and math.floor((part.Position - h.Position).Magnitude) or 0
+            local bb = Instance.new("BillboardGui", espFolder)
+            bb.Adornee = part
+            bb.AlwaysOnTop = true
+            bb.Size = UDim2.fromOffset(110, 22)
+            bb.StudsOffset = Vector3.new(0, 2.8, 0)
+            local lbl = Instance.new("TextLabel", bb)
+            lbl.Size = UDim2.new(1, 0, 1, 0)
+            lbl.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
+            lbl.BackgroundTransparency = 0.3
+            lbl.TextColor3 = col
+            lbl.Font = Enum.Font.GothamBold
+            lbl.TextSize = 11
+            lbl.Text = string.format("%s [%dm]", tagText, dist)
+            Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 5)
+        end
     end)
 end
 
@@ -811,35 +830,55 @@ local function countTable(tbl)
     return n
 end
 
-local function fullScan()
-    for _, tbl in ipairs({kF, kG, kI, kCI, kK, kLoot}) do
-        for o in pairs(tbl) do
-            if not o or not o.Parent then tbl[o] = nil end
-        end
-    end
+local function scanNearestHazard()
+    local h = HRP()
+    if not h then S.nearestHazard = nil return end
+    local minDist, minName = nil, nil
     pcall(function()
-        for _, o in ipairs(workspace:GetDescendants()) do
-            if isF(o) then kF[o] = true
-            elseif isG(o) then kG[o] = true
-            elseif isCursedIdol(o) then kCI[o] = true
-            elseif isIdol(o) then kI[o] = true
-            elseif isKey(o) then kK[o] = true
-            elseif isNormalLoot(o) then kLoot[o] = true end
+        for _, ch in ipairs(workspace:GetChildren()) do
+            if ch ~= funFolder and ch ~= LP.Character and inL(ch.Name, Lists.Hazards) then
+                local p = best(ch)
+                if p then
+                    local d = (p.Position - h.Position).Magnitude
+                    if not minDist or d < minDist then minDist = d; minName = ch.Name end
+                end
+            end
         end
     end)
-    lastFullScan = tick()
-    local fc, gc = countTable(kF), countTable(kG)
-    if fc > 0 then markHasFrag("scan") end
-    if gc > 0 then sawLootThisRound = true end
-    return fc, gc
+    S.nearestHazard = minDist and {dist = math.floor(minDist), name = minName} or nil
+end
+
+local function fullScan()
+    for _, tbl in pairs(Track) do
+        for o in pairs(tbl) do if not o or not o.Parent then tbl[o] = nil end end
+    end
+    local prevF, prevC = countTable(Track.kF), countTable(Track.kChad)
+    pcall(function()
+        for _, o in ipairs(workspace:GetDescendants()) do
+            if isF(o) then Track.kF[o] = true
+            elseif isG(o) then Track.kG[o] = true
+            elseif isChad(o) then Track.kChad[o] = true
+            elseif isCursedIdol(o) then Track.kCI[o] = true
+            elseif isIdol(o) then Track.kI[o] = true
+            elseif isKey(o) then Track.kK[o] = true
+            elseif isNormalLoot(o) then Track.kLoot[o] = true end
+        end
+    end)
+    S.lastFullScan = tick()
+    local fc, gc, cc = countTable(Track.kF), countTable(Track.kG), countTable(Track.kChad)
+    if fc > 0 or cc > 0 then markHasFrag(cc > 0 and "Chad在场" or "scan") end
+    if gc > 0 then S.sawLoot = true end
+    if fc > prevF or cc > prevC then playChime(Gui) end
+    scanNearestHazard()
+    return fc, gc, cc
 end
 
 local function pickup(o, typ)
     pcall(function()
         if not o or not o.Parent then return end
         local key = tostring(o)
-        if tried[key] and tick() - tried[key] < 0.8 then return end
-        tried[key] = tick()
+        if S.tried[key] and tick() - S.tried[key] < 0.8 then return end
+        S.tried[key] = tick()
         if typ == "Fragment" or typ == "Glasses" then markHasFrag("pickup") end
         local h = HRP()
         local part = best(o)
@@ -848,78 +887,70 @@ local function pickup(o, typ)
         local pr = o:FindFirstChildWhichIsA("ProximityPrompt", true)
         if pr and typeof(fireproximityprompt) == "function" then pcall(fireproximityprompt, pr) end
         if typeof(firetouchinterest) == "function" then
-            pcall(function()
-                firetouchinterest(h, part, 0)
-                firetouchinterest(h, part, 1)
-            end)
+            pcall(function() firetouchinterest(h, part, 0); firetouchinterest(h, part, 1) end)
         end
         task.delay(0.4, function()
             if not o or not o.Parent then
                 if typ == "Fragment" then
-                    myF = myF + 1
-                    serverFrag = math.min(NEED_FRAG, serverFrag + 1)
-                    N("碎片 +" .. tostring(myF))
+                    S.myF = S.myF + 1
+                    S.serverFrag = math.min(S.NEED_FRAG, S.serverFrag + 1)
+                    N("碎片 +" .. tostring(S.myF))
                     pcall(readLobbyFrag)
                 elseif typ == "Glasses" then
-                    gotG = true
-                    N("眼镜已捡")
+                    S.gotG = true; N("眼镜已捡")
                 elseif typ == "Idol" then
-                    gotI = true
-                    N("Idol 已捡")
+                    S.gotI = true; N("Idol 已捡")
                 end
             end
         end)
     end)
 end
 
--- 先找钥匙再进避难所
-local function toShelWithKey()
+B.Shel.MouseButton1Click:Connect(function()
     local h = HRP()
     if not h then N("无角色") return end
-    for o in pairs(kK) do
-        if o and o.Parent then
-            pickup(o, "Key")
-            task.wait(0.2)
-            break
-        end
+    for o in pairs(Track.kK) do
+        if o and o.Parent then pickup(o, "Key"); task.wait(0.2) break end
     end
     for _, o in ipairs(workspace:GetDescendants()) do
-        if inL(o.Name, ShelN) then
+        if inL(o.Name, Lists.Shel) then
             local p = best(o)
             if p then
                 tweenToCFrame(p.CFrame + Vector3.new(0, 4, 0))
                 local pr = o:FindFirstChildWhichIsA("ProximityPrompt", true)
                 if pr and typeof(fireproximityprompt) == "function" then pcall(fireproximityprompt, pr) end
-                N("已到避难所")
-                return
+                N("已到避难所"); return
             end
         end
     end
     N("未找到避难所")
-end
-ShelB.MouseButton1Click:Connect(toShelWithKey)
+end)
 
--- CallForHelp & Anti-AFK
 local function fireCallForHelp(why)
     if not C.AutoHelp and why ~= "手动" then return end
-    if tick() - lastHelpFire < 1.5 then return end
-    lastHelpFire = tick()
+    if tick() - S.lastHelpFire < 1.5 then return end
+    S.lastHelpFire = tick()
     pcall(function()
         game:GetService("ReplicatedStorage").Assets.Signals.CallForHelp:FireServer()
-        HelpL.Text = "求救: 已 FireServer"
-        HelpL.TextColor3 = Color3.fromRGB(100, 255, 140)
+        L.Help.Text = "求救: 已 FireServer"
+        L.Help.TextColor3 = Color3.fromRGB(100, 255, 140)
     end)
 end
-HelpNowB.MouseButton1Click:Connect(function() fireCallForHelp("手动") end)
+B.HelpNow.MouseButton1Click:Connect(function() fireCallForHelp("手动") end)
 
-local function afk()
+local function queueSelfReload()
+    if not C.AutoReload then return end
+    local url = (C.ReloadUrl and C.ReloadUrl ~= "") and C.ReloadUrl or DEFAULT_RELOAD_URL
+    local cmd = 'loadstring(game:HttpGet("' .. url .. '"))()'
     pcall(function()
-        if VU and typeof(VU.CaptureController) == "function" then VU:CaptureController() end
-        if VU and typeof(VU.ClickButton2) == "function" then VU:ClickButton2(Vector2.new()) end
+        local q = (typeof(queue_on_teleport) == "function" and queue_on_teleport)
+            or (typeof(queueonteleport) == "function" and queueonteleport)
+            or (syn and typeof(syn.queue_on_teleport) == "function" and syn.queue_on_teleport)
+            or (fluxus and typeof(fluxus.queue_on_teleport) == "function" and fluxus.queue_on_teleport)
+        if q then q(cmd) end
     end)
 end
 
--- 真·避重换服 (Public Servers API)
 local function pickBestServer()
     local candidates = {}
     local ok, raw = pcall(function()
@@ -929,7 +960,7 @@ local function pickBestServer()
     local parsedOk, data = pcall(function() return HS:JSONDecode(raw) end)
     if not parsedOk or not data or not data.data then return nil end
     for _, srv in ipairs(data.data) do
-        if srv.id and srv.id ~= game.JobId and not visitedJobIds[srv.id]
+        if srv.id and srv.id ~= game.JobId and not S.visitedJobIds[srv.id]
             and (srv.playing or 0) >= 1 and (srv.playing or 0) < (srv.maxPlayers or 10) - 1 then
             table.insert(candidates, srv)
         end
@@ -939,38 +970,34 @@ local function pickBestServer()
 end
 
 local function doSmartHop(reason)
-    if pendingHop or rejoining then return end
+    if S.pendingHop or S.rejoining then return end
     if isHopBlocked() then
-        N("防坑拦截: " .. (hasFragLock() and "有碎片/眼镜" or ("大厅进度 " .. serverFrag .. "/5")))
+        N("防坑拦截: " .. (hasFragLock() and "有碎片/眼镜/Chad" or ("大厅进度 " .. S.serverFrag .. "/5")))
         return
     end
-    pendingHop = true
+    S.pendingHop = true
     N("换服中: " .. tostring(reason or "空图"))
-    pcall(function()
-        if typeof(queue_on_teleport) == "function" and C.ReloadUrl ~= "" then
-            queue_on_teleport('loadstring(game:HttpGet("' .. C.ReloadUrl .. '"))()')
-        end
-    end)
+    queueSelfReload()
     task.spawn(function()
         local targetJob = pickBestServer()
-        if isHopBlocked() then pendingHop = false return end
+        if isHopBlocked() then S.pendingHop = false return end
         if targetJob then
-            visitedJobIds[targetJob] = tick()
+            S.visitedJobIds[targetJob] = tick()
             pcall(function() TS:TeleportToPlaceInstance(PLACE, targetJob, LP) end)
         else
             pcall(function() TS:Teleport(PLACE, LP) end)
         end
-        task.delay(8, function() pendingHop = false end)
+        task.delay(8, function() S.pendingHop = false end)
     end)
 end
 
--- Save / Load
-SaveB.MouseButton1Click:Connect(function()
+-- Save / Load / Copy Loadstring
+B.Save.MouseButton1Click:Connect(function()
     local ok = pcall(function()
         if typeof(writefile) ~= "function" then error("no writefile") end
         writefile(SAVE_FILE, HS:JSONEncode({C = C}))
     end)
-    SaveL.Text = ok and "储存: 已保存" or "储存失败"
+    L.Save.Text = ok and "储存: 已保存" or "储存失败"
     if ok then N("已保存") end
 end)
 
@@ -983,214 +1010,151 @@ local function loadConfig()
             for k, v in pairs(data.C) do if C[k] ~= nil then C[k] = v end end
         end
     end)
-    if ok then applyToggles() SaveL.Text = "储存: 已读取" end
+    if ok then
+        applyToggles()
+        if C.SafePad then toggleSafePad(true) end
+        L.Save.Text = "储存: 已读取"
+    end
 end
-LoadB.MouseButton1Click:Connect(loadConfig)
+B.Load.MouseButton1Click:Connect(loadConfig)
 
--- 实时监听
-table.insert(conns, workspace.DescendantAdded:Connect(function(o)
-    if disposed then return end
+B.CopyUrl.MouseButton1Click:Connect(function()
+    local cmd = 'loadstring(game:HttpGet("' .. DEFAULT_RELOAD_URL .. '"))()'
+    local clip = (typeof(setclipboard) == "function" and setclipboard) or (typeof(toclipboard) == "function" and toclipboard)
+    if clip then
+        pcall(clip, cmd)
+        L.Save.Text = "已复制远程 Loadstring"
+        N("已复制 Loadstring 到剪贴板")
+    else
+        L.Save.Text = "注入器不支持自动复制"
+        N("请使用源码页的 Loadstring")
+    end
+end)
+
+B.ResetCfg.MouseButton1Click:Connect(function()
+    for k, v in pairs(DEFAULT_C) do C[k] = v end
+    applyToggles()
+    toggleSafePad(false)
+    L.Save.Text = "已恢复默认配置"
+    N("已恢复默认设置")
+end)
+
+table.insert(S.conns, workspace.DescendantAdded:Connect(function(o)
+    if S.disposed then return end
     task.defer(function()
-        if disposed then return end
+        if S.disposed then return end
         pcall(function()
-            if isF(o) then kF[o] = true; markHasFrag("出现碎片")
-            elseif isG(o) then kG[o] = true; sawLootThisRound = true
-            elseif isCursedIdol(o) then kCI[o] = true
-            elseif isIdol(o) then kI[o] = true
-            elseif isKey(o) then kK[o] = true
-            elseif isNormalLoot(o) then kLoot[o] = true end
+            if isF(o) then Track.kF[o] = true; markHasFrag("出现碎片"); playChime(Gui)
+            elseif isG(o) then Track.kG[o] = true; S.sawLoot = true; playChime(Gui)
+            elseif isChad(o) then Track.kChad[o] = true; markHasFrag("Chad登场"); playChime(Gui); N("⚠ Chad 已刷新，自动锁服防跳！")
+            elseif isCursedIdol(o) then Track.kCI[o] = true
+            elseif isIdol(o) then Track.kI[o] = true
+            elseif isKey(o) then Track.kK[o] = true
+            elseif isNormalLoot(o) then Track.kLoot[o] = true end
         end)
     end)
 end))
 
--- ===== 好玩 Tab 物理引擎 (黑洞吸方块 / 人形龙卷风 / 震波 / 彩虹拖尾 / 迷你旋风云) =====
-local origGravity = workspace.Gravity
-local funFolder = Instance.new("Folder")
-funFolder.Name = "tau_fun_fx"
-funFolder.Parent = workspace
-
-local holeOrb, holeRing = nil, nil
-local nadoRings = {}
-local funParts = {}
-local lastFunScan = 0
-local rainbowTrail = nil
+-- ===== 好玩 Tab 物理引擎 =====
+local Fun = {
+    origGravity = workspace.Gravity,
+    holeOrb = nil, holeRing = nil, nadoRings = {},
+    parts = {}, lastScan = 0, rainbowTrail = nil,
+}
 
 local function clearFunFX()
-    if holeOrb then pcall(function() holeOrb:Destroy() end) holeOrb = nil end
-    if holeRing then pcall(function() holeRing:Destroy() end) holeRing = nil end
-    for _, r in ipairs(nadoRings) do pcall(function() r:Destroy() end) end
-    table.clear(nadoRings)
-    if rainbowTrail then pcall(function() rainbowTrail:Destroy() end) rainbowTrail = nil end
+    if Fun.holeOrb then pcall(function() Fun.holeOrb:Destroy() end) Fun.holeOrb = nil end
+    if Fun.holeRing then pcall(function() Fun.holeRing:Destroy() end) Fun.holeRing = nil end
+    for i = #Fun.nadoRings, 1, -1 do pcall(function() Fun.nadoRings[i]:Destroy() end) Fun.nadoRings[i] = nil end
+    if Fun.rainbowTrail then pcall(function() Fun.rainbowTrail:Destroy() end) Fun.rainbowTrail = nil end
 end
 
 local function isProtectedFunPart(p)
     if not p or not p.Parent or not p:IsA("BasePart") then return true end
-    if p.Anchored or p:IsA("Terrain") or p:IsDescendantOf(funFolder) then return true end
-    for _, pl in ipairs(Players:GetPlayers()) do
-        if pl.Character and p:IsDescendantOf(pl.Character) then return true end
-    end
-    if isF(p) or isG(p) or isIdol(p) or isCursedIdol(p) or isKey(p) then return true end
-    if kF[p] or kG[p] or kI[p] or kK[p] then return true end
-    if p.Parent and (nameLooksFrag(p.Parent.Name) or inL(p.Parent.Name, GlassN) or inL(p.Parent.Name, IdolN) or inL(p.Parent.Name, KeyN)) then
+    if p.Anchored or p:IsA("Terrain") or p:IsDescendantOf(funFolder) or isPlayerDescendant(p) then return true end
+    if isF(p) or isG(p) or isChad(p) or isIdol(p) or isCursedIdol(p) or isKey(p) then return true end
+    if Track.kF[p] or Track.kG[p] or Track.kChad[p] or Track.kI[p] or Track.kK[p] then return true end
+    if p.Parent and (nameLooksFrag(p.Parent.Name) or inL(p.Parent.Name, Lists.Glass) or inL(p.Parent.Name, Lists.Chad) or inL(p.Parent.Name, Lists.Idol) or inL(p.Parent.Name, Lists.Key)) then
         return true
     end
     return false
 end
 
 local function scanFunParts()
-    table.clear(funParts)
+    for i = #Fun.parts, 1, -1 do Fun.parts[i] = nil end
     local h = HRP()
     if not h then return end
     local rad = C.FunRadius or 110
     pcall(function()
         for _, o in ipairs(workspace:GetDescendants()) do
-            if o:IsA("BasePart") and not isProtectedFunPart(o) then
-                if (o.Position - h.Position).Magnitude <= rad then
-                    table.insert(funParts, o)
-                    if #funParts >= 48 then break end
-                end
+            if o:IsA("BasePart") and not isProtectedFunPart(o) and (o.Position - h.Position).Magnitude <= rad then
+                table.insert(Fun.parts, o)
+                if #Fun.parts >= 48 then break end
             end
         end
     end)
-    FunStatL.Text = string.format("已捕获可吸散落方块: %d | 半径: %d", #funParts, rad)
+    L.FunStat.Text = string.format("已捕获散落方块: %d | 半径: %d", #Fun.parts, rad)
 end
 
-local function ensureHoleOrb()
-    if holeOrb and holeOrb.Parent then return end
-    holeOrb = Instance.new("Part")
-    holeOrb.Name = "TauBlackHoleOrb"
-    holeOrb.Shape = Enum.PartType.Ball
-    holeOrb.Size = Vector3.new(5.5, 5.5, 5.5)
-    holeOrb.Material = Enum.Material.Neon
-    holeOrb.Color = Color3.fromRGB(28, 12, 48)
-    holeOrb.Anchored = true
-    holeOrb.CanCollide = false
-    holeOrb.CastShadow = false
-    holeOrb.Parent = funFolder
-
-    holeRing = Instance.new("Part")
-    holeRing.Name = "TauBlackHoleRing"
-    holeRing.Size = Vector3.new(12, 0.35, 12)
-    holeRing.Material = Enum.Material.Neon
-    holeRing.Color = Color3.fromRGB(168, 85, 247)
-    holeRing.Transparency = 0.35
-    holeRing.Anchored = true
-    holeRing.CanCollide = false
-    holeRing.CastShadow = false
-    holeRing.Parent = funFolder
-    Instance.new("SpecialMesh", holeRing).MeshType = Enum.MeshType.Cylinder
-end
-
-local function ensureFakeNado()
-    if #nadoRings > 0 and nadoRings[1].Parent then return end
-    table.clear(nadoRings)
-    for i = 1, 6 do
-        local r = Instance.new("Part")
-        r.Name = "TauNadoRing" .. i
-        local w = 4 + i * 2.6
-        r.Size = Vector3.new(w, 0.8, w)
-        r.Material = Enum.Material.ForceField
-        r.Color = Color3.fromRGB(148, 197, 255)
-        r.Transparency = 0.45
-        r.Anchored = true
-        r.CanCollide = false
-        r.CastShadow = false
-        r.Parent = funFolder
-        table.insert(nadoRings, r)
-    end
-end
-
-local function ensureRainbowTrail()
-    local h = HRP()
-    if not h then return end
-    if rainbowTrail and rainbowTrail.Parent == h then return end
-    local a0 = h:FindFirstChild("TauTrailA0") or Instance.new("Attachment", h)
-    a0.Name = "TauTrailA0"
-    a0.Position = Vector3.new(0, 2, 0)
-    local a1 = h:FindFirstChild("TauTrailA1") or Instance.new("Attachment", h)
-    a1.Name = "TauTrailA1"
-    a1.Position = Vector3.new(0, -2, 0)
-    rainbowTrail = Instance.new("Trail")
-    rainbowTrail.Attachment0 = a0
-    rainbowTrail.Attachment1 = a1
-    rainbowTrail.Lifetime = 0.65
-    rainbowTrail.LightEmission = 1
-    rainbowTrail.Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 60, 90)),
-        ColorSequenceKeypoint.new(0.25, Color3.fromRGB(250, 204, 21)),
-        ColorSequenceKeypoint.new(0.5, Color3.fromRGB(52, 211, 153)),
-        ColorSequenceKeypoint.new(0.75, Color3.fromRGB(56, 189, 248)),
-        ColorSequenceKeypoint.new(1, Color3.fromRGB(192, 132, 252)),
-    })
-    rainbowTrail.Parent = h
-end
-
-local function applyGravitySetting()
-    pcall(function()
-        workspace.Gravity = C.LowGravity and 48 or origGravity
-    end)
-end
-
-local function shockwaveParts()
+B.Shock.MouseButton1Click:Connect(function()
     local h = HRP()
     if not h then N("无角色") return end
     scanFunParts()
     local count = 0
-    for _, p in ipairs(funParts) do
+    for _, p in ipairs(Fun.parts) do
         if p and p.Parent and not p.Anchored then
             pcall(function()
-                local dir = (p.Position - h.Position)
+                local dir = p.Position - h.Position
                 local unit = dir.Magnitude > 0.5 and dir.Unit or Vector3.new(1, 0.5, 0)
                 p.AssemblyLinearVelocity = unit * 155 + Vector3.new(0, 80, 0)
                 count = count + 1
             end)
         end
     end
-    local wave = Instance.new("Part")
-    wave.Shape = Enum.PartType.Ball
-    wave.Material = Enum.Material.Neon
-    wave.Color = Color3.fromRGB(192, 132, 252)
-    wave.Transparency = 0.35
-    wave.Anchored = true
-    wave.CanCollide = false
-    wave.Size = Vector3.new(3, 3, 3)
-    wave.Position = h.Position
-    wave.Parent = funFolder
-    local twWave = tw(wave, 0.45, {Size = Vector3.new(80, 80, 80), Transparency = 1}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-    if twWave then twWave.Completed:Connect(function() pcall(function() wave:Destroy() end) end) else game:GetService("Debris"):AddItem(wave, 0.5) end
+    local wave = Instance.new("Part", funFolder)
+    wave.Shape = Enum.PartType.Ball; wave.Material = Enum.Material.Neon; wave.Color = Color3.fromRGB(192, 132, 252)
+    wave.Transparency = 0.35; wave.Anchored = true; wave.CanCollide = false; wave.Size = Vector3.new(3, 3, 3); wave.Position = h.Position
+    local t = tw(wave, 0.45, {Size = Vector3.new(80, 80, 80), Transparency = 1})
+    if t then t.Completed:Connect(function() pcall(function() wave:Destroy() end) end) else Debris:AddItem(wave, 0.5) end
     N("💥 震波已弹飞 " .. count .. " 个散落方块")
-end
-ShockB.MouseButton1Click:Connect(shockwaveParts)
-RadUpB.MouseButton1Click:Connect(function()
-    C.FunRadius = math.min(220, (C.FunRadius or 110) + 30)
-    FunStatL.Text = string.format("已捕获可吸散落方块: %d | 半径: %d", #funParts, C.FunRadius)
 end)
-RadDnB.MouseButton1Click:Connect(function()
+B.RadUp.MouseButton1Click:Connect(function()
+    C.FunRadius = math.min(220, (C.FunRadius or 110) + 30)
+    L.FunStat.Text = string.format("已捕获散落方块: %d | 半径: %d", #Fun.parts, C.FunRadius)
+end)
+B.RadDn.MouseButton1Click:Connect(function()
     C.FunRadius = math.max(50, (C.FunRadius or 110) - 30)
-    FunStatL.Text = string.format("已捕获可吸散落方块: %d | 半径: %d", #funParts, C.FunRadius)
+    L.FunStat.Text = string.format("已捕获散落方块: %d | 半径: %d", #Fun.parts, C.FunRadius)
 end)
 
-table.insert(conns, RunService.Heartbeat:Connect(function(dt)
-    if disposed then return end
+table.insert(S.conns, RunService.Heartbeat:Connect(function(dt)
+    if S.disposed then return end
     local h = HRP()
     if not h then return end
     local now = tick()
 
-    if C.BlackHole or C.PartTornado then
-        if now - lastFunScan >= 0.45 then
-            lastFunScan = now
-            scanFunParts()
-        end
+    if (C.BlackHole or C.PartTornado) and now - Fun.lastScan >= 0.45 then
+        Fun.lastScan = now
+        scanFunParts()
     end
 
     if C.BlackHole then
-        ensureHoleOrb()
-        local center = h.Position + Vector3.new(0, 15, 0)
-        if holeOrb then holeOrb.Position = center end
-        if holeRing then
-            holeRing.CFrame = CFrame.new(center) * CFrame.Angles(0, now * 5, math.rad(90))
+        if not Fun.holeOrb or not Fun.holeOrb.Parent then
+            Fun.holeOrb = Instance.new("Part", funFolder)
+            Fun.holeOrb.Shape = Enum.PartType.Ball; Fun.holeOrb.Size = Vector3.new(5.5, 5.5, 5.5)
+            Fun.holeOrb.Material = Enum.Material.Neon; Fun.holeOrb.Color = Color3.fromRGB(28, 12, 48)
+            Fun.holeOrb.Anchored = true; Fun.holeOrb.CanCollide = false; Fun.holeOrb.CastShadow = false
+
+            Fun.holeRing = Instance.new("Part", funFolder)
+            Fun.holeRing.Size = Vector3.new(12, 0.35, 12); Fun.holeRing.Material = Enum.Material.Neon
+            Fun.holeRing.Color = Color3.fromRGB(168, 85, 247); Fun.holeRing.Transparency = 0.35
+            Fun.holeRing.Anchored = true; Fun.holeRing.CanCollide = false; Fun.holeRing.CastShadow = false
+            Instance.new("SpecialMesh", Fun.holeRing).MeshType = Enum.MeshType.Cylinder
         end
-        for _, p in ipairs(funParts) do
+        local center = h.Position + Vector3.new(0, 15, 0)
+        Fun.holeOrb.Position = center
+        Fun.holeRing.CFrame = CFrame.new(center) * CFrame.Angles(0, now * 5, math.rad(90))
+        for _, p in ipairs(Fun.parts) do
             if p and p.Parent and not p.Anchored then
                 pcall(function()
                     local off = center - p.Position
@@ -1204,221 +1168,252 @@ table.insert(conns, RunService.Heartbeat:Connect(function(dt)
                 end)
             end
         end
-    else
-        if holeOrb then pcall(function() holeOrb:Destroy() end) holeOrb = nil end
-        if holeRing then pcall(function() holeRing:Destroy() end) holeRing = nil end
+    elseif Fun.holeOrb then
+        pcall(function() Fun.holeOrb:Destroy() end) Fun.holeOrb = nil
+        if Fun.holeRing then pcall(function() Fun.holeRing:Destroy() end) Fun.holeRing = nil end
     end
 
     if C.PartTornado then
-        for idx, p in ipairs(funParts) do
+        for idx, p in ipairs(Fun.parts) do
             if p and p.Parent and not p.Anchored then
                 pcall(function()
                     local hSlot = (idx % 10) * 2.6 + 2
                     local rad = 8 + hSlot * 0.55
                     local ang = now * 5.4 + idx * 0.75
                     local target = h.Position + Vector3.new(math.cos(ang) * rad, hSlot, math.sin(ang) * rad)
-                    local dir = target - p.Position
-                    p.AssemblyLinearVelocity = dir * 7.5 + Vector3.new(0, 8, 0)
+                    p.AssemblyLinearVelocity = (target - p.Position) * 7.5 + Vector3.new(0, 8, 0)
                 end)
             end
         end
     end
 
     if C.FakeNado then
-        ensureFakeNado()
-        for i, r in ipairs(nadoRings) do
-            if r and r.Parent then
-                local yOff = (i - 1) * 3.2 + 1
-                local swayX = math.cos(now * 3.5 + i) * (i * 0.45)
-                local swayZ = math.sin(now * 3.5 + i) * (i * 0.45)
-                r.CFrame = CFrame.new(h.Position + Vector3.new(swayX, yOff, swayZ)) * CFrame.Angles(0, now * (6 - i * 0.4), 0)
+        if #Fun.nadoRings == 0 or not Fun.nadoRings[1].Parent then
+            for i = #Fun.nadoRings, 1, -1 do Fun.nadoRings[i] = nil end
+            for i = 1, 6 do
+                local r = Instance.new("Part", funFolder)
+                local w = 4 + i * 2.6
+                r.Size = Vector3.new(w, 0.8, w); r.Material = Enum.Material.ForceField
+                r.Color = Color3.fromRGB(148, 197, 255); r.Transparency = 0.45
+                r.Anchored = true; r.CanCollide = false; r.CastShadow = false
+                table.insert(Fun.nadoRings, r)
             end
         end
-    elseif #nadoRings > 0 then
-        for _, r in ipairs(nadoRings) do pcall(function() r:Destroy() end) end
-        table.clear(nadoRings)
+        for i, r in ipairs(Fun.nadoRings) do
+            if r and r.Parent then
+                local yOff = (i - 1) * 3.2 + 1
+                r.CFrame = CFrame.new(h.Position + Vector3.new(math.cos(now * 3.5 + i) * (i * 0.45), yOff, math.sin(now * 3.5 + i) * (i * 0.45))) * CFrame.Angles(0, now * (6 - i * 0.4), 0)
+            end
+        end
+    elseif #Fun.nadoRings > 0 then
+        for i = #Fun.nadoRings, 1, -1 do pcall(function() Fun.nadoRings[i]:Destroy() end) Fun.nadoRings[i] = nil end
     end
 
     if C.SpinRainbow then
-        ensureRainbowTrail()
+        if not Fun.rainbowTrail or Fun.rainbowTrail.Parent ~= h then
+            local a0 = h:FindFirstChild("TauTrailA0") or Instance.new("Attachment", h)
+            a0.Name = "TauTrailA0"; a0.Position = Vector3.new(0, 2, 0)
+            local a1 = h:FindFirstChild("TauTrailA1") or Instance.new("Attachment", h)
+            a1.Name = "TauTrailA1"; a1.Position = Vector3.new(0, -2, 0)
+            Fun.rainbowTrail = Instance.new("Trail", h)
+            Fun.rainbowTrail.Attachment0 = a0; Fun.rainbowTrail.Attachment1 = a1
+            Fun.rainbowTrail.Lifetime = 0.65; Fun.rainbowTrail.LightEmission = 1
+            Fun.rainbowTrail.Color = ColorSequence.new({
+                ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 60, 90)),
+                ColorSequenceKeypoint.new(0.25, Color3.fromRGB(250, 204, 21)),
+                ColorSequenceKeypoint.new(0.5, Color3.fromRGB(52, 211, 153)),
+                ColorSequenceKeypoint.new(0.75, Color3.fromRGB(56, 189, 248)),
+                ColorSequenceKeypoint.new(1, Color3.fromRGB(192, 132, 252)),
+            })
+        end
         pcall(function() h.CFrame = h.CFrame * CFrame.Angles(0, dt * 14, 0) end)
-    elseif rainbowTrail then
-        pcall(function() rainbowTrail:Destroy() end)
-        rainbowTrail = nil
+    elseif Fun.rainbowTrail then
+        pcall(function() Fun.rainbowTrail:Destroy() end) Fun.rainbowTrail = nil
     end
 end))
 
 local function shutdownScript()
-    if disposed then return end
-    disposed = true
-    C.Auto = false
-    C.AutoHop = false
-    C.AutoHelp = false
-    C.AFK = false
-    C.ESP = false
-    C.BlackHole = false
-    C.PartTornado = false
-    C.LowGravity = false
-    C.SpinRainbow = false
-    C.FakeNado = false
-    pcall(function() workspace.Gravity = origGravity end)
+    if S.disposed then return end
+    S.disposed = true
+    for k in pairs(C) do if type(C[k]) == "boolean" then C[k] = false end end
+    pcall(function() workspace.Gravity = Fun.origGravity end)
+    pcall(function() local hum = HUM(); if hum then hum.WalkSpeed = 16 end end)
     clearFunFX()
     pcall(function() if funFolder then funFolder:Destroy() end end)
-    if activeMoveTween then
-        pcall(function() activeMoveTween:Cancel() end)
-        activeMoveTween = nil
-    end
-    for _, cn in ipairs(conns) do
-        pcall(function() cn:Disconnect() end)
-    end
-    table.clear(conns)
+    if S.activeMoveTween then pcall(function() S.activeMoveTween:Cancel() end) S.activeMoveTween = nil end
+    for i = #S.conns, 1, -1 do pcall(function() S.conns[i]:Disconnect() end) S.conns[i] = nil end
     pcall(clrESP)
-    local t = tw(Main, 0.18, {Size = UDim2.new(0, mainW, 0, 0), BackgroundTransparency = 0.6}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-    if t then
-        t.Completed:Connect(function() if Gui then pcall(function() Gui:Destroy() end) end end)
-    elseif Gui then
-        pcall(function() Gui:Destroy() end)
-    end
+    if UI.Loader and UI.Loader.Parent then pcall(function() UI.Loader:Destroy() end) end
+    local t = tw(UI.Main, 0.18, {Size = UDim2.new(0, mainW, 0, 0), BackgroundTransparency = 0.6}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+    if t then t.Completed:Connect(function() if Gui then pcall(function() Gui:Destroy() end) end end)
+    elseif Gui then pcall(function() Gui:Destroy() end) end
     N("已彻底关闭并停止 tau mini+")
 end
-ClB.MouseButton1Click:Connect(shutdownScript)
+UI.ClB.MouseButton1Click:Connect(shutdownScript)
 
 -- 主循环
 task.spawn(function()
     pcall(loadConfig)
     pcall(fullScan)
     pcall(readLobbyFrag)
-    lastLobbyRead = tick()
-    while not disposed and Gui and Gui.Parent do
+    S.lastLobbyRead = tick()
+    while not S.disposed and Gui and Gui.Parent do
         pcall(function()
             local now = tick()
             if C.Fullbright then applyFullbright() end
-            if now - lastFullScan >= 2 then fullScan(); detectCurrentMode() end
-            if now - lastLobbyRead >= 120 then lastLobbyRead = now; readLobbyFrag() end
+            if now - S.lastFullScan >= 2 then fullScan(); detectCurrentMode() end
+            if now - S.lastLobbyRead >= 120 then S.lastLobbyRead = now; readLobbyFrag() end
 
-            local fc, gc = countTable(kF), countTable(kG)
-            local ic, cic, kc, lc = countTable(kI), countTable(kCI), countTable(kK), countTable(kLoot)
+            local fc, gc, cc = countTable(Track.kF), countTable(Track.kG), countTable(Track.kChad)
+            local ic, cic, kc, lc = countTable(Track.kI), countTable(Track.kCI), countTable(Track.kK), countTable(Track.kLoot)
 
-            StatusL.Text = (C.Auto and "状态: Auto ON" or "状态: 关闭") .. " | 模式: " .. currentModeName
-            FragL.Text = string.format("血月碎片: 地图 %d | 本局 %d | 大厅 %d/%d", fc, myF, serverFrag, NEED_FRAG)
-            GlassL.Text = string.format("神秘眼镜: %s(%d) | Idol: %d | 钥匙: %d", (gotG or gc > 0) and "有" or "无", gc, ic, kc)
-            RadarFragL.Text = "血月碎片: " .. fc .. " 个"
-            RadarGlassL.Text = "神秘眼镜: " .. gc .. " 个"
-            RadarIdolL.Text = string.format("Idol / Cursed: %d / %d", ic, cic)
-            RadarKeyL.Text = "钥匙数量: " .. kc
-            RadarLootL.Text = "普通物资点: " .. lc .. " 个"
-            RadarModeL.Text = "当前模式: " .. currentModeName .. (isSpecialMode and " (覆盖物资)" or " (可刷碎片)")
+            L.Status.Text = (C.Auto and "状态: Auto ON" or "状态: 关闭") .. " | 模式: " .. S.modeName
+            L.Frag.Text = string.format("血月碎片: 地图 %d | 本局 %d | 大厅 %d/%d", fc, S.myF, S.serverFrag, S.NEED_FRAG)
+            L.Glass.Text = string.format("眼镜: %s(%d) | Chad: %d | Idol: %d", (S.gotG or gc > 0) and "有" or "无", gc, cc, ic)
+            L.RFrag.Text = "血月碎片: " .. fc .. " 个"
+            L.RGlass.Text = "神秘眼镜: " .. gc .. " 个"
+            L.RChad.Text = cc > 0 and ("Chad Boss: 在场 (" .. cc .. ") [已锁换服]") or "Chad Boss: 未出现"
+            L.RIdol.Text = string.format("Idol / Cursed: %d / %d", ic, cic)
+            L.RKey.Text = "钥匙数量: " .. kc
+            L.RLoot.Text = "普通物资点: " .. lc .. " 个"
+            L.RMode.Text = "当前模式: " .. S.modeName .. (S.isSpecial and " (覆盖物资)" or " (可刷碎片)")
 
-            if C.Auto and now - lastLootTick >= 0.9 then
-                lastLootTick = now
-                for o in pairs(kF) do pickup(o, "Fragment") break end
-                if not C.OnlyFrag and not gotG then
-                    for o in pairs(kG) do pickup(o, "Glasses") break end
-                end
-                if C.AutoIdol and not gotI then
-                    for o in pairs(kI) do pickup(o, "Idol") break end
-                end
-            end
-
-            if C.ESP and now - lastEspTick >= 2 then
-                lastEspTick = now
-                local key = fc .. ":" .. gc .. ":" .. ic .. ":" .. kc
-                if key ~= lastEspKey then
-                    lastEspKey = key
-                    clrESP()
-                    for o in pairs(kF) do addESP(o, Color3.fromRGB(255, 70, 70)) end
-                    for o in pairs(kG) do addESP(o, Color3.fromRGB(80, 220, 220)) end
-                    for o in pairs(kI) do addESP(o, Color3.fromRGB(190, 140, 255)) end
-                    for o in pairs(kK) do addESP(o, Color3.fromRGB(100, 255, 140)) end
-                end
-            elseif not C.ESP then
-                lastEspKey = ""
-                clrESP()
-            end
-
-            if C.AFK and now - lastAfkTick >= 25 then lastAfkTick = now; afk() end
-            if C.AutoHelp and now - lastHelpFire >= 4 then fireCallForHelp("auto") end
-
-            if isHopBlocked() then
-                emptyScanStreak = 0
-                HopL.Text = hasFragLock() and "有碎片/眼镜 → 禁止换服" or string.format("大厅 %d/%d → 保房不跳", serverFrag, NEED_FRAG)
-            elseif fc == 0 and (C.OnlyFrag or gc == 0) and C.Auto and C.AutoHop then
-                local elapsed = now - serverJoinTime
-                if C.SkipSpecialMode and isSpecialMode then
-                    doSmartHop("覆盖物资模式无碎片")
-                elseif (lc > 0 or elapsed >= C.MinStaySec) then
-                    emptyScanStreak = emptyScanStreak + 1
-                    HopL.Text = string.format("快速检测无碎片 %d/2", emptyScanStreak)
-                    if emptyScanStreak >= 2 then
-                        doSmartHop(lc > 0 and "物资已刷且无碎片" or "超时空图")
+            if S.nearestHazard then
+                L.Hazard.Text = string.format("最近危险: %s (%dm)", S.nearestHazard.name, S.nearestHazard.dist)
+                L.Hazard.TextColor3 = S.nearestHazard.dist < 58 and Color3.fromRGB(248, 113, 113) or Color3.fromRGB(253, 224, 71)
+                L.RHazard.Text = string.format("最近危险源: %s (%dm)", S.nearestHazard.name, S.nearestHazard.dist)
+                if C.AutoDodge and S.nearestHazard.dist < 52 and fc == 0 and now - S.lastDodgeTick > 2.2 then
+                    S.lastDodgeTick = now
+                    local h = HRP()
+                    if h then
+                        tweenToCFrame(CFrame.new(h.Position + Vector3.new(0, 42, 0)))
+                        N("AutoDodge: 躲避 " .. S.nearestHazard.name)
                     end
-                else
-                    HopL.Text = string.format("等待地图刷新 %.0fs", C.MinStaySec - elapsed)
                 end
             else
-                HopL.Text = "换服状态: 待命"
+                L.Hazard.Text = "最近危险源: 安全 (未发现龙卷风)"
+                L.Hazard.TextColor3 = Color3.fromRGB(134, 239, 172)
+                L.RHazard.Text = "最近危险源: 安全"
+            end
+
+            if C.Auto and now - S.lastLootTick >= 0.9 then
+                S.lastLootTick = now
+                for o in pairs(Track.kF) do pickup(o, "Fragment") break end
+                if not C.OnlyFrag and not S.gotG then
+                    for o in pairs(Track.kG) do pickup(o, "Glasses") break end
+                end
+                if C.AutoIdol and not S.gotI then
+                    for o in pairs(Track.kI) do pickup(o, "Idol") break end
+                end
+            end
+
+            if C.ESP and now - S.lastEspTick >= 2 then
+                S.lastEspTick = now
+                local key = fc .. ":" .. gc .. ":" .. cc .. ":" .. ic .. ":" .. kc
+                if key ~= S.lastEspKey or C.ESPLabels then
+                    S.lastEspKey = key
+                    clrESP()
+                    for o in pairs(Track.kF) do addESP(o, Color3.fromRGB(255, 70, 70), "血月碎片") end
+                    for o in pairs(Track.kG) do addESP(o, Color3.fromRGB(80, 220, 220), "神秘眼镜") end
+                    for o in pairs(Track.kChad) do addESP(o, Color3.fromRGB(251, 191, 36), "Chad Boss") end
+                    for o in pairs(Track.kI) do addESP(o, Color3.fromRGB(190, 140, 255), "Idol") end
+                    for o in pairs(Track.kK) do addESP(o, Color3.fromRGB(100, 255, 140), "钥匙") end
+                end
+            elseif not C.ESP then
+                S.lastEspKey = ""; clrESP()
+            end
+
+            if C.AFK and now - S.lastAfkTick >= 25 then
+                S.lastAfkTick = now
+                pcall(function()
+                    if VU and typeof(VU.CaptureController) == "function" then VU:CaptureController() end
+                    if VU and typeof(VU.ClickButton2) == "function" then VU:ClickButton2(Vector2.new()) end
+                end)
+            end
+            if C.AutoHelp and now - S.lastHelpFire >= 4 then fireCallForHelp("auto") end
+
+            if isHopBlocked() then
+                S.emptyStreak = 0
+                L.Hop.Text = hasFragLock() and "有碎片/眼镜/Chad → 禁止换服" or string.format("大厅 %d/%d → 保房不跳", S.serverFrag, S.NEED_FRAG)
+            elseif fc == 0 and (C.OnlyFrag or gc == 0) and C.Auto and C.AutoHop then
+                local elapsed = now - S.joinTime
+                if C.SkipSpecialMode and S.isSpecial then
+                    doSmartHop("覆盖物资模式无碎片")
+                elseif (lc > 0 or elapsed >= C.MinStaySec) then
+                    S.emptyStreak = S.emptyStreak + 1
+                    L.Hop.Text = string.format("快速检测无碎片 %d/2", S.emptyStreak)
+                    if S.emptyStreak >= 2 then doSmartHop(lc > 0 and "物资已刷且无碎片" or "超时空图") end
+                else
+                    L.Hop.Text = string.format("等待地图刷新 %.0fs", C.MinStaySec - elapsed)
+                end
+            else
+                L.Hop.Text = "换服状态: 待命"
             end
         end)
         task.wait(1)
     end
 end)
 
-ScanNowB.MouseButton1Click:Connect(function()
-    local fc, gc = fullScan()
-    N(string.format("扫描完成: 碎片 %d | 眼镜 %d", fc, gc))
+B.ScanNow.MouseButton1Click:Connect(function()
+    local fc, gc, cc = fullScan()
+    N(string.format("扫描: 碎片 %d | 眼镜 %d | Chad %d", fc, gc, cc))
 end)
-ResetB.MouseButton1Click:Connect(function() resetRoundState("手动") end)
-HopNowB.MouseButton1Click:Connect(function() doSmartHop("手动安全换服") end)
+B.Reset.MouseButton1Click:Connect(function() resetRoundState("手动") end)
+B.HopNow.MouseButton1Click:Connect(function() doSmartHop("手动安全换服") end)
 
-Auto_tr.MouseButton1Click:Connect(function() C.Auto = not C.Auto; setTog(Auto_tr, Auto_th, C.Auto) end)
-Only_tr.MouseButton1Click:Connect(function() C.OnlyFrag = not C.OnlyFrag; setTog(Only_tr, Only_th, C.OnlyFrag) end)
-Idol_tr.MouseButton1Click:Connect(function() C.AutoIdol = not C.AutoIdol; setTog(Idol_tr, Idol_th, C.AutoIdol) end)
-FB_tr.MouseButton1Click:Connect(function() C.Fullbright = not C.Fullbright; setTog(FB_tr, FB_th, C.Fullbright) end)
-ESP_tr.MouseButton1Click:Connect(function() C.ESP = not C.ESP; setTog(ESP_tr, ESP_th, C.ESP) end)
-Tw_tr.MouseButton1Click:Connect(function() C.TweenMove = not C.TweenMove; setTog(Tw_tr, Tw_th, C.TweenMove) end)
-Hop_tr.MouseButton1Click:Connect(function() C.AutoHop = not C.AutoHop; setTog(Hop_tr, Hop_th, C.AutoHop) end)
-Skip_tr.MouseButton1Click:Connect(function() C.SkipSpecialMode = not C.SkipSpecialMode; setTog(Skip_tr, Skip_th, C.SkipSpecialMode) end)
-AFK_tr.MouseButton1Click:Connect(function() C.AFK = not C.AFK; setTog(AFK_tr, AFK_th, C.AFK) end)
-Rej_tr.MouseButton1Click:Connect(function() C.Rejoin = not C.Rejoin; setTog(Rej_tr, Rej_th, C.Rejoin) end)
-Help_tr.MouseButton1Click:Connect(function() C.AutoHelp = not C.AutoHelp; setTog(Help_tr, Help_th, C.AutoHelp) end)
+local simpleKeys = {"Auto", "OnlyFrag", "AutoIdol", "Fullbright", "ESP", "TweenMove", "Noclip", "InfJump", "AutoDodge", "AutoHop", "AutoReload", "SkipSpecialMode", "AFK", "Rejoin", "AutoHelp", "SpinRainbow", "FakeNado"}
+for _, key in ipairs(simpleKeys) do
+    local t = Togs[key]
+    if t then
+        t.btn.MouseButton1Click:Connect(function()
+            C[key] = not C[key]
+            setTog(key, C[key])
+        end)
+    end
+end
 
-BH_tr.MouseButton1Click:Connect(function()
+Togs.SpeedBoost.btn.MouseButton1Click:Connect(function()
+    C.SpeedBoost = not C.SpeedBoost
+    setTog("SpeedBoost", C.SpeedBoost)
+    pcall(function() local hum = HUM(); if hum then hum.WalkSpeed = C.SpeedBoost and 32 or 16 end end)
+end)
+
+Togs.SafePad.btn.MouseButton1Click:Connect(function()
+    C.SafePad = not C.SafePad
+    setTog("SafePad", C.SafePad)
+    toggleSafePad(C.SafePad)
+end)
+
+Togs.BlackHole.btn.MouseButton1Click:Connect(function()
     C.BlackHole = not C.BlackHole
-    if C.BlackHole and C.PartTornado then C.PartTornado = false; setTog(TN_tr, TN_th, false) end
-    setTog(BH_tr, BH_th, C.BlackHole)
+    if C.BlackHole and C.PartTornado then C.PartTornado = false; setTog("PartTornado", false) end
+    setTog("BlackHole", C.BlackHole)
     if C.BlackHole then scanFunParts() end
 end)
-TN_tr.MouseButton1Click:Connect(function()
+
+Togs.PartTornado.btn.MouseButton1Click:Connect(function()
     C.PartTornado = not C.PartTornado
-    if C.PartTornado and C.BlackHole then C.BlackHole = false; setTog(BH_tr, BH_th, false) end
-    setTog(TN_tr, TN_th, C.PartTornado)
+    if C.PartTornado and C.BlackHole then C.BlackHole = false; setTog("BlackHole", false) end
+    setTog("PartTornado", C.PartTornado)
     if C.PartTornado then scanFunParts() end
 end)
-LG_tr.MouseButton1Click:Connect(function()
+
+Togs.LowGravity.btn.MouseButton1Click:Connect(function()
     C.LowGravity = not C.LowGravity
-    setTog(LG_tr, LG_th, C.LowGravity)
-    applyGravitySetting()
-end)
-SR_tr.MouseButton1Click:Connect(function()
-    C.SpinRainbow = not C.SpinRainbow
-    setTog(SR_tr, SR_th, C.SpinRainbow)
-end)
-FN_tr.MouseButton1Click:Connect(function()
-    C.FakeNado = not C.FakeNado
-    setTog(FN_tr, FN_th, C.FakeNado)
+    setTog("LowGravity", C.LowGravity)
+    pcall(function() workspace.Gravity = C.LowGravity and 48 or Fun.origGravity end)
 end)
 
--- 防 277 / 断线恢复（受碎片锁保护）
+-- 防 277 / 断线恢复（受碎片/Chad锁保护）
 pcall(function()
     local GuiService = game:GetService("GuiService")
-    table.insert(conns, GuiService.ErrorMessageChanged:Connect(function()
-        if disposed then return end
+    table.insert(S.conns, GuiService.ErrorMessageChanged:Connect(function()
+        if S.disposed then return end
         pcall(function()
             local msg = tostring(GuiService:GetErrorMessage() or "")
             if msg == "" or not C.Rejoin or isHopBlocked() then return end
             local low = string.lower(msg)
-            if string.find(low, "277", 1, true) or string.find(low, "connection", 1, true)
-                or string.find(low, "disconnect", 1, true) then
+            if string.find(low, "277", 1, true) or string.find(low, "connection", 1, true) or string.find(low, "disconnect", 1, true) then
                 N("检测到断线/277 → 安全重进")
                 task.wait(1.2)
                 doSmartHop("277:" .. msg)
@@ -1427,5 +1422,26 @@ pcall(function()
     end))
 end)
 
-N(isMobile and "📱 手机版已适配 (点 - 缩小 / × 彻底关闭)" or "💻 电脑版已就绪 (RightShift 隐显 / - 缩小 / × 彻底关闭)")
-`;
+-- Disasters Studio 加载完成后弹出主界面
+task.spawn(function()
+    local steps = {
+        {0.34, 0.32, "32%", "正在初始化服务与节日主题..."},
+        {0.38, 0.72, "72%", "正在装载避风/Chad锁与物理模块..."},
+        {0.34, 1.00, "100%", "Disasters Studio 加载完成！"},
+    }
+    for _, stp in ipairs(steps) do
+        if S.disposed then return end
+        UI.LStep.Text = stp[4]; UI.LPct.Text = stp[3]
+        tw(UI.LFill, stp[1], {Size = UDim2.new(stp[2], 0, 1, 0)}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        task.wait(stp[1] + 0.05)
+    end
+    task.wait(0.18)
+    if S.disposed then return end
+    local outAnim = tw(UI.Loader, 0.22, {Size = UDim2.new(0, loadW, 0, 0), BackgroundTransparency = 1}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+    if outAnim then outAnim.Completed:Wait() end
+    pcall(function() if UI.Loader then UI.Loader:Destroy() end end)
+    if S.disposed or not Gui or not Gui.Parent then return end
+    UI.Main.Visible = true
+    tw(UI.Main, 0.34, {Size = UDim2.new(0, mainW, 0, mainH), BackgroundTransparency = 0}, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+    N(isMobile and "📱 Disasters Studio · 手机版已就绪" or "💻 Disasters Studio · 电脑版已就绪 (RightShift 隐显)")
+end)

@@ -27,6 +27,12 @@ interface TauConfig {
   SkipSpecialMode: boolean;
   FastHop: boolean;
   TweenMove: boolean;
+  Noclip: boolean;
+  InfJump: boolean;
+  SpeedBoost: boolean;
+  AutoDodge: boolean;
+  SafePad: boolean;
+  AutoReload: boolean;
   MinStaySec: number;
   LobbyProtectAt: number;
   ESP: boolean;
@@ -50,6 +56,12 @@ const DEFAULT_CONFIG: TauConfig = {
   SkipSpecialMode: false,
   FastHop: true,
   TweenMove: true,
+  Noclip: false,
+  InfJump: false,
+  SpeedBoost: false,
+  AutoDodge: false,
+  SafePad: false,
+  AutoReload: true,
   MinStaySec: 20,
   LobbyProtectAt: 1,
   ESP: true,
@@ -117,6 +129,7 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
   const [roundMode, setRoundMode] = useState<RoundMode>('Krampus');
   const [mapFragments, setMapFragments] = useState(0);
   const [mapGlasses, setMapGlasses] = useState(0);
+  const [mapChadActive, setMapChadActive] = useState(false);
   const [mapIdols, setMapIdols] = useState(0);
   const [mapCursedIdols, setMapCursedIdols] = useState(0);
   const [mapKeys, setMapKeys] = useState(1);
@@ -144,7 +157,7 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
   const notify = (msg: string) => onNotify('tau mini+', msg);
 
   const isSpecialNoFragMode = (SPECIAL_NO_FRAG_MODES as readonly string[]).includes(roundMode);
-  const hasFragLock = lockNoHop || foundThisRound || myFrag > 0 || gotGlasses;
+  const hasFragLock = lockNoHop || foundThisRound || myFrag > 0 || gotGlasses || mapChadActive;
   const lobbyProtected = serverFrag >= config.LobbyProtectAt;
   const hopBlocked = hasFragLock || lobbyProtected;
 
@@ -157,6 +170,8 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
       if (key === 'PartTornado' && next.PartTornado) next.BlackHole = false;
       if (key === 'Auto') {
         notify(next.Auto ? 'Auto 已开启' : 'Auto 已关闭');
+      } else if (key === 'SafePad') {
+        notify(next.SafePad ? '已升空至高空安全观战台' : '已收起安全观战台');
       }
       return next;
     });
@@ -337,6 +352,7 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
   const handleNextRoundReset = () => {
     setMapFragments(0);
     setMapGlasses(0);
+    setMapChadActive(false);
     setMapIdols(0);
     setMapCursedIdols(0);
     setMapKeys(1);
@@ -363,7 +379,9 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
   const stillLoot = mapFragments > 0 || (!config.OnlyFrag && mapGlasses > 0);
 
   if (hasFragLock) {
-    hopGuardMessage = '已锁定：检测到碎片或眼镜，禁止换服与自动重进';
+    hopGuardMessage = mapChadActive
+      ? '已锁定：Chad Boss 在场或持有碎片/眼镜，禁止换服'
+      : '已锁定：检测到碎片或眼镜，禁止换服与自动重进';
     hopGuardColor = 'text-[#4ade80]';
   } else if (lobbyProtected) {
     hopGuardMessage = `已保房：大厅进度 ${serverFrag}/${NEED_FRAG} 达到保底阈值 ${config.LobbyProtectAt}/5，禁止换服`;
@@ -545,8 +563,8 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
                     seasonal={seasonal}
                   />
                   <ToggleControl
-                    label="物品 ESP 高亮"
-                    description="高亮碎片、眼镜、Idol 与钥匙"
+                    label="物品/Chad ESP + 距离标签"
+                    description="高亮碎片、眼镜、Chad 与钥匙并附带实时米数"
                     checked={config.ESP}
                     onToggle={() => toggleKey('ESP')}
                     seasonal={seasonal}
@@ -558,14 +576,47 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
                     onToggle={() => toggleKey('TweenMove')}
                     seasonal={seasonal}
                   />
+                  <ToggleControl
+                    label="穿墙 Noclip + 无限跳 + 疾跑32"
+                    description="方便进入废墟拿卡死碎片及空中躲避龙卷风"
+                    checked={config.Noclip}
+                    onToggle={() => {
+                      setConfig((prev) => {
+                        const nextVal = !prev.Noclip;
+                        return { ...prev, Noclip: nextVal, InfJump: nextVal, SpeedBoost: nextVal };
+                      });
+                    }}
+                    seasonal={seasonal}
+                  />
                 </div>
 
                 <div className="divide-y divide-white/10">
+                  <ToggleControl
+                    label="自动避风 AutoDodge"
+                    description="监测到附近龙卷风危险距离时自动升空避险"
+                    checked={config.AutoDodge}
+                    onToggle={() => toggleKey('AutoDodge')}
+                    seasonal={seasonal}
+                  />
+                  <ToggleControl
+                    label="高空安全观战台 SafePad"
+                    description="在头顶 +72 Studs 生成悬浮玻璃台并传上去观战"
+                    checked={config.SafePad}
+                    onToggle={() => toggleKey('SafePad')}
+                    seasonal={seasonal}
+                  />
                   <ToggleControl
                     label="空图自动换服（过滤同服）"
                     description="自动排除当前与已访问 JobId，优先低人数服"
                     checked={config.AutoHop}
                     onToggle={() => toggleKey('AutoHop')}
+                    seasonal={seasonal}
+                  />
+                  <ToggleControl
+                    label="换服自动续跑 (Loadstring)"
+                    description="换服时通过 queue_on_teleport 自动重连 GitHub Raw 脚本"
+                    checked={config.AutoReload}
+                    onToggle={() => toggleKey('AutoReload')}
                     seasonal={seasonal}
                   />
                   <ToggleControl
@@ -577,23 +628,21 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
                   />
                   <ToggleControl
                     label="跳过覆盖模式（带保底防坑）"
-                    description="仅在无碎片锁且大厅低于阈值时跳过 Trollnado 等模式"
+                    description="仅在无碎片/Chad锁且大厅低于阈值时跳过 Trollnado 等模式"
                     checked={config.SkipSpecialMode}
                     onToggle={() => toggleKey('SkipSpecialMode')}
                     seasonal={seasonal}
                   />
                   <ToggleControl
-                    label="Anti-AFK 防挂机"
-                    description="定期保持活动状态防止 277 空闲踢出"
-                    checked={config.AFK}
-                    onToggle={() => toggleKey('AFK')}
-                    seasonal={seasonal}
-                  />
-                  <ToggleControl
-                    label="断线重进（有碎片自动锁死）"
-                    description="检测到断线 277 自动重连，持碎片时绝不重进"
-                    checked={config.Rejoin}
-                    onToggle={() => toggleKey('Rejoin')}
+                    label="Anti-AFK & 断线重进"
+                    description="防 277 空闲踢出；持碎片或 Chad 在场时绝不重进"
+                    checked={config.AFK && config.Rejoin}
+                    onToggle={() =>
+                      setConfig((prev) => {
+                        const nextVal = !(prev.AFK && prev.Rejoin);
+                        return { ...prev, AFK: nextVal, Rejoin: nextVal };
+                      })
+                    }
                     seasonal={seasonal}
                   />
                 </div>
@@ -677,6 +726,13 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
                       <td className="px-4 py-3 text-[#94a3b8]">概率召唤 Chad 并额外掉落血月碎片</td>
                       <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-white">
                         {mapGlasses}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-3 font-medium text-[#fde047]">Chad Boss</td>
+                      <td className="px-4 py-3 text-[#94a3b8]">在场期间自动触发防坑锁禁止换服</td>
+                      <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-white">
+                        {mapChadActive ? '在场 (已锁)' : '未出现'}
                       </td>
                     </tr>
                     <tr>
@@ -1010,8 +1066,23 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
             <button
               type="button"
               onClick={() => {
+                setMapChadActive((v) => !v);
+                if (!mapChadActive) {
+                  setLockNoHop(true);
+                  setFoundThisRound(true);
+                  notify('模拟 Chad 登场：已锁定换服防跳丢');
+                }
+              }}
+              className={`rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-3 py-2 font-medium text-[#fde047] hover:brightness-125`}
+            >
+              {mapChadActive ? '移除 Chad' : '召唤 Chad 锁服'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
                 setMapFragments(0);
                 setMapGlasses(0);
+                setMapChadActive(false);
                 setMapNormalLoot(8);
                 setSawLootThisRound(false);
                 setFoundThisRound(false);
@@ -1026,9 +1097,9 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
             <button
               type="button"
               onClick={handleNextRoundReset}
-              className={`rounded-lg px-3 py-2 font-semibold text-white hover:brightness-110 ${seasonal.accentBg}`}
+              className={`col-span-2 rounded-lg px-3 py-2 font-semibold text-white hover:brightness-110 ${seasonal.accentBg}`}
             >
-              下一局 (清锁)
+              下一局 (清本局锁保留大厅)
             </button>
           </div>
 

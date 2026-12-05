@@ -1,8 +1,9 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { Calendar, Code2, MonitorPlay } from 'lucide-react';
+import { Calendar, Code2, MonitorPlay, RotateCcw } from 'lucide-react';
 import { DisastersWarningPanel } from './components/DisastersWarningPanel';
 import { TauMiniPanel } from './components/TauMiniPanel';
 import { SourceViewer } from './components/SourceViewer';
+import { DisastersStudioLoader } from './components/DisastersStudioLoader';
 import { ScriptId, ScriptNotification } from './types';
 import { resolveSeasonalTheme } from './utils/seasonalTheme';
 
@@ -29,8 +30,14 @@ export const App: React.FC = () => {
   const [activeScript, setActiveScript] = useState<ScriptId>('tau');
   const [viewMode, setViewMode] = useState<'ui' | 'source'>('ui');
   const [previewIsoDate, setPreviewIsoDate] = useState<string>('');
+  const [bootDone, setBootDone] = useState(false);
+  const [bootKey, setBootKey] = useState(0);
   const [notifications, setNotifications] = useState<ScriptNotification[]>([]);
   const nextIdRef = useRef(1);
+
+  const handleBootComplete = useCallback(() => {
+    setBootDone(true);
+  }, []);
 
   const activeDate = useMemo(() => {
     if (!previewIsoDate) return new Date();
@@ -150,7 +157,18 @@ export const App: React.FC = () => {
             </span>
           </div>
 
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                setBootDone(false);
+                setBootKey((k) => k + 1);
+              }}
+              className={`flex items-center gap-1 rounded-lg border ${seasonal.border} ${seasonal.surfaceBg} px-2.5 py-1.5 text-xs text-[#cbd5e1] transition hover:text-white`}
+            >
+              <RotateCcw className="h-3 w-3" />
+              重播启动加载
+            </button>
             <Calendar className="h-3.5 w-3.5 text-[#94a3b8]" />
             <label htmlFor="date-theme-select" className="text-[#94a3b8]">
               日期主题:
@@ -170,17 +188,27 @@ export const App: React.FC = () => {
           </div>
         </div>
 
-        {viewMode === 'source' ? (
-          <SourceViewer activeScript={activeScript} seasonal={seasonal} />
+        {!bootDone ? (
+          <DisastersStudioLoader
+            key={bootKey}
+            seasonal={seasonal}
+            onComplete={handleBootComplete}
+          />
         ) : (
-          <>
-            {activeScript === 'tau' && (
-              <TauMiniPanel onNotify={pushNotification} seasonal={seasonal} />
+          <div className="tab-reveal">
+            {viewMode === 'source' ? (
+              <SourceViewer activeScript={activeScript} seasonal={seasonal} />
+            ) : (
+              <>
+                {activeScript === 'tau' && (
+                  <TauMiniPanel onNotify={pushNotification} seasonal={seasonal} />
+                )}
+                {activeScript === 'disasters' && (
+                  <DisastersWarningPanel onNotify={pushNotification} seasonal={seasonal} />
+                )}
+              </>
             )}
-            {activeScript === 'disasters' && (
-              <DisastersWarningPanel onNotify={pushNotification} seasonal={seasonal} />
-            )}
-          </>
+          </div>
         )}
       </main>
 

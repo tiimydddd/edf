@@ -14,6 +14,7 @@ interface Props {
 export const SourceViewer: React.FC<Props> = ({ activeScript, seasonal }) => {
   const [copied, setCopied] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
+  const [copiedHub, setCopiedHub] = useState(false);
   const [showGuide, setShowGuide] = useState(true);
   const [variant, setVariant] = useState<'upgraded' | 'original'>('upgraded');
 
@@ -32,24 +33,29 @@ export const SourceViewer: React.FC<Props> = ({ activeScript, seasonal }) => {
     activeScript === 'tau'
       ? isUpgraded
         ? {
-            filename: 'tau_mini_seasonal_v2.lua',
-            downloadName: 'tau_mini_seasonal_v2.lua',
+            filename: 'src/data/tauUpgradedScript.lua',
+            downloadName: 'tauUpgradedScript.lua',
+            rawPath: 'src/data/tauUpgradedScript.lua',
           }
         : {
             filename: 'tau.txt',
             downloadName: 'tau_mini_plus.lua',
+            rawPath: 'tau.txt',
           }
       : isUpgraded
       ? {
-          filename: 'disasters_warning_v2.lua',
-          downloadName: 'disasters_warning_v2.lua',
+          filename: 'src/data/disastersUpgradedScript.lua',
+          downloadName: 'disastersUpgradedScript.lua',
+          rawPath: 'src/data/disastersUpgradedScript.lua',
         }
       : {
           filename: 'DISASTERS WARNING',
           downloadName: 'DISASTERS_WARNING.lua',
+          rawPath: 'DISASTERS%20WARNING',
         };
 
-  const localLoaderCmd = `loadstring(readfile("${meta.downloadName}"))()`;
+  const remoteLoaderCmd = `loadstring(game:HttpGet("https://raw.githubusercontent.com/tiimydddd/edf/main/${meta.rawPath}"))()`;
+  const hubLoaderCmd = `loadstring(game:HttpGet("https://raw.githubusercontent.com/tiimydddd/edf/main/loader.lua"))()`;
   const lines = code.split('\n').length;
 
   const handleCopy = async () => {
@@ -64,9 +70,19 @@ export const SourceViewer: React.FC<Props> = ({ activeScript, seasonal }) => {
 
   const handleCopyLoader = async () => {
     try {
-      await navigator.clipboard.writeText(localLoaderCmd);
+      await navigator.clipboard.writeText(remoteLoaderCmd);
       setCopiedCmd(true);
       window.setTimeout(() => setCopiedCmd(false), 1500);
+    } catch {
+      // clipboard fallback ignored
+    }
+  };
+
+  const handleCopyHub = async () => {
+    try {
+      await navigator.clipboard.writeText(hubLoaderCmd);
+      setCopiedHub(true);
+      window.setTimeout(() => setCopiedHub(false), 1500);
     } catch {
       // clipboard fallback ignored
     }
@@ -152,33 +168,45 @@ export const SourceViewer: React.FC<Props> = ({ activeScript, seasonal }) => {
             </h3>
             <div className="mt-3 grid grid-cols-1 gap-4 text-xs leading-relaxed text-[#cbd5e1] md:grid-cols-3">
               <div>
-                <div className="font-semibold text-white">方法 1 · 直接粘贴执行（推荐）</div>
+                <div className="font-semibold text-white">方法 1 · 直接执行 GitHub Raw（你的指定命令）</div>
                 <p className="mt-1 text-[#94a3b8]">
-                  点上方「复制源码」→ 打开游戏并注入 Executor（手机端如 Delta / Codex / Arceus X；电脑端如 Solara / Wave / Swift）→ 粘贴到编辑框点 <span className="text-white">Execute</span> 即可。
-                </p>
-              </div>
-              <div>
-                <div className="font-semibold text-white">方法 2 · 放入 Workspace / AutoExec</div>
-                <p className="mt-1 text-[#94a3b8]">
-                  点「下载 .lua」保存到注入器的 <span className="font-mono text-[#e2e8f0]">autoexec</span>（进服自动运行）或 <span className="font-mono text-[#e2e8f0]">workspace</span> 文件夹，在脚本框执行下方命令：
+                  已把纯 Lua 源码放到仓库对应路径，推送到 <span className="font-mono text-[#e2e8f0]">tiimydddd/edf (main)</span> 并设为 Public 后即可直接 Execute：
                 </p>
                 <div className="mt-2 flex items-center justify-between gap-2 rounded-md border border-white/10 bg-black/30 px-2.5 py-1.5">
                   <code className="truncate font-mono text-[11px] text-[#7dd3fc]">
-                    {localLoaderCmd}
+                    {remoteLoaderCmd}
                   </code>
                   <button
                     type="button"
                     onClick={handleCopyLoader}
                     className="shrink-0 font-medium text-white hover:underline"
                   >
-                    {copiedCmd ? '已复制' : '复制'}
+                    {copiedCmd ? '已复制' : '复制命令'}
                   </button>
                 </div>
               </div>
               <div>
-                <div className="font-semibold text-white">方法 3 · 换服后自动重载</div>
+                <div className="font-semibold text-white">方法 2 · 更好的全能 Hub Loader（自动识别+去缓存）</div>
                 <p className="mt-1 text-[#94a3b8]">
-                  若在 <span className="font-mono text-[#e2e8f0]">tau</span> 中开启了自动换服，可将下载的 <span className="font-mono text-[#e2e8f0]">.lua</span> 上传到 GitHub Gist / Pastebin Raw，并把 Raw 链接填进第 38 行 <span className="font-mono text-[#e2e8f0]">ReloadUrl</span>，换服会自动重载。
+                  仓库根目录已附带 <span className="font-mono text-[#e2e8f0]">loader.lua</span>，自动按 PlaceId 启动对应脚本并绕过 GitHub Raw 5 分钟缓存，且换服会自动续跑：
+                </p>
+                <div className="mt-2 flex items-center justify-between gap-2 rounded-md border border-white/10 bg-black/30 px-2.5 py-1.5">
+                  <code className="truncate font-mono text-[11px] text-[#86efac]">
+                    {hubLoaderCmd}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={handleCopyHub}
+                    className="shrink-0 font-medium text-white hover:underline"
+                  >
+                    {copiedHub ? '已复制' : '复制入口'}
+                  </button>
+                </div>
+              </div>
+              <div>
+                <div className="font-semibold text-white">方法 3 · 直接粘贴源码 / autoexec</div>
+                <p className="mt-1 text-[#94a3b8]">
+                  无需上传 GitHub 也能立刻用：点「<span className="text-white">复制源码</span>」粘贴进注入器点 Execute；或点「<span className="text-white">下载 .lua</span>」放进注入器的 <span className="font-mono text-[#e2e8f0]">autoexec</span> 文件夹自动加载。
                 </p>
               </div>
             </div>
