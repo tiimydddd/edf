@@ -1444,4 +1444,4 @@ task.spawn(function()
     UI.Main.Visible = true
     tw(UI.Main, 0.34, {Size = UDim2.new(0, mainW, 0, mainH), BackgroundTransparency = 0}, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
     N(isMobile and "📱 Disasters Studio · 手机版已就绪" or "💻 Disasters Studio · 电脑版已就绪 (RightShift 隐显)")
-end)
+end) 
