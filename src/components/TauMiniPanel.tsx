@@ -1,5 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Maximize2, Minimize2, RefreshCw, Search, Sparkles } from 'lucide-react';
+import { Maximize2, Minimize2, Pause, Play, RefreshCw, RotateCcw, Search, Snowflake, Sparkles, TrendingUp } from 'lucide-react';
+import {
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import { SeasonalTheme } from '../utils/seasonalTheme';
 import { FunPhysicsSandbox } from './FunPhysicsSandbox';
 
@@ -84,6 +95,26 @@ interface Props {
   seasonal: SeasonalTheme;
 }
 
+interface FragTrendPoint {
+  time: string;
+  serverFrag: number;
+  myFrag: number;
+  mapFrag: number;
+}
+
+const formatTrendTime = (date: Date) =>
+  date.toLocaleTimeString('zh-CN', { hour12: false });
+
+const createInitialTrendHistory = (): FragTrendPoint[] => {
+  const now = Date.now();
+  return [12, 9, 6, 3, 0].map((secAgo) => ({
+    time: formatTrendTime(new Date(now - secAgo * 1000)),
+    serverFrag: 0,
+    myFrag: 0,
+    mapFrag: 0,
+  }));
+};
+
 type TauTab = '总览与控制' | '地图物品清单' | '传送与求救' | '好玩' | '存档';
 
 const ToggleControl: React.FC<{
@@ -153,6 +184,16 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
   const [saveStatus, setSaveStatus] = useState('未操作');
   const [players, setPlayers] = useState<string[]>(SIMULATED_PLAYERS);
   const [shockwaveTick, setShockwaveTick] = useState(0);
+
+  // Snowfield fragment live auto-refresh timer state
+  const [autoFragSim, setAutoFragSim] = useState(true);
+  const [simRefreshCountdown, setSimRefreshCountdown] = useState(3);
+  const [simPhaseLabel, setSimPhaseLabel] = useState('实时进度追踪已开启');
+  const [lastRefreshLabel, setLastRefreshLabel] = useState('刚刚');
+  const [simPulse, setSimPulse] = useState(0);
+  const [fragHistory, setFragHistory] = useState<FragTrendPoint[]>(createInitialTrendHistory);
+  const unlockHoldRef = useRef(0);
+  const didMountTrendRef = useRef(false);
 
   const notify = (msg: string) => onNotify('tau mini+', msg);
 
@@ -238,6 +279,100 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
     }, 1000);
     return () => window.clearInterval(id);
   }, []);
+
+  const stepSnowfieldSimulation = (manual = false) => {
+    const s = simRef.current;
+    const nowTime = formatTrendTime(new Date());
+    setLastRefreshLabel(nowTime);
+    setSimPulse((p) => p + 1);
+
+    if (s.isSpecialNoFragMode && s.mapFragments === 0) {
+      setSimPhaseLabel(`${s.roundMode} 覆盖模式 · 暂不刷新雪域碎片`);
+      if (manual) notify(`${s.roundMode} 为覆盖模式，当前无雪域碎片刷新`);
+      return;
+    }
+
+    if (s.serverFrag >= NEED_FRAG) {
+      unlockHoldRef.current += 1;
+      if (manual || unlockHoldRef.current >= 2) {
+        unlockHoldRef.current = 0;
+        setServerFrag(0);
+        setMyFrag(0);
+        setMapFragments(1);
+        setFoundThisRound(true);
+        setLockNoHop(true);
+        setSimPhaseLabel('新一轮雪域碎片已刷新 (1 枚待拾)');
+        if (manual) notify('已重置并开启新一轮雪域碎片收集');
+      } else {
+        setSimPhaseLabel('Tartarus 已解锁 (5/5)，即将开启下一轮');
+      }
+      return;
+    }
+
+    unlockHoldRef.current = 0;
+    if (s.mapFragments > 0) {
+      const nextMy = s.myFrag + 1;
+      const nextServer = Math.min(NEED_FRAG, s.serverFrag + 1);
+      setMapFragments((v) => Math.max(0, v - 1));
+      setMyFrag(nextMy);
+      setServerFrag(nextServer);
+      setFoundThisRound(true);
+      setSawLootThisRound(true);
+      setLockNoHop(true);
+      setEmptyScanStreak(0);
+      setSimPhaseLabel(
+        nextServer >= NEED_FRAG
+          ? '雪域碎片集齐 5/5，Tartarus 已解锁！'
+          : `已拾取雪域碎片 (+1)，大厅进度 ${nextServer}/${NEED_FRAG}`,
+      );
+      if (manual) notify(`手动刷新进度：已收集 ${nextServer}/${NEED_FRAG}`);
+    } else {
+      setMapFragments(1);
+      setSawLootThisRound(true);
+      setFoundThisRound(true);
+      setLockNoHop(true);
+      setSimPhaseLabel('雷达扫描到 1 枚雪域碎片，等待拾取');
+      if (manual) notify('雷达刷新：地图出现 1 枚雪域碎片');
+    }
+  };
+
+  const simStepRef = useRef(stepSnowfieldSimulation);
+  simStepRef.current = stepSnowfieldSimulation;
+
+  useEffect(() => {
+    if (!autoFragSim) return;
+    const id = window.setInterval(() => {
+      setSimRefreshCountdown((prev) => {
+        if (prev <= 1) {
+          simStepRef.current(false);
+          return 3;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [autoFragSim]);
+
+  useEffect(() => {
+    if (!didMountTrendRef.current) {
+      didMountTrendRef.current = true;
+      return;
+    }
+    const time = formatTrendTime(new Date());
+    setFragHistory((prev) => {
+      const nextPoint: FragTrendPoint = {
+        time,
+        serverFrag,
+        myFrag,
+        mapFrag: mapFragments,
+      };
+      const last = prev[prev.length - 1];
+      if (last && last.time === nextPoint.time) {
+        return [...prev.slice(0, -1), nextPoint];
+      }
+      return [...prev.slice(-23), nextPoint];
+    });
+  }, [serverFrag, myFrag, mapFragments, simPulse]);
 
   const triggerSimulatedSmartHop = (reason: string) => {
     const nextJob = `srv-${Math.floor(1000 + Math.random() * 8999)}`;
@@ -365,6 +500,8 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
     setLockNoHop(false);
     setEmptyScanStreak(0);
     setStayElapsed(0);
+    unlockHoldRef.current = 0;
+    setSimPhaseLabel('新回合已开始，等待扫描雪域碎片');
     notify(`进入下一局：已清本局锁（保留大厅 ${serverFrag}/${NEED_FRAG}）`);
   };
 
@@ -466,45 +603,114 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
         {!consoleMin && (
           <div className="tab-reveal">
 
-        {/* Structured Metric Strip (Zero-Card-Sandwich, Hairline Separators) */}
-        <div className="grid grid-cols-2 gap-4 border-b border-white/10 py-4 sm:grid-cols-4">
-          <div>
-            <div className="text-xs text-[#94a3b8]">血月碎片 (地图 / 本局)</div>
-            <div className="mt-1 font-mono text-base font-semibold tabular-nums text-white">
-              {mapFragments} / {myFrag}
+        {/* Snowfield Fragment Progress Module (Refactored UI + Auto-Refresh Timer) */}
+        <div className="border-b border-white/10 py-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Snowflake className="h-4 w-4 text-[#7dd3fc]" />
+              <span className="text-sm font-semibold text-white">雪域碎片收集进度</span>
+              <span
+                className={`font-mono text-xs font-semibold tabular-nums ${
+                  serverFrag >= NEED_FRAG ? 'text-[#4ade80]' : 'text-[#7dd3fc]'
+                }`}
+              >
+                {serverFrag}/{NEED_FRAG} ({Math.round((Math.min(NEED_FRAG, serverFrag) / NEED_FRAG) * 100)}%)
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-mono tabular-nums text-[#94a3b8]">
+                {autoFragSim ? `${simRefreshCountdown}s 后自动刷新` : '自动刷新已暂停'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setAutoFragSim((v) => !v)}
+                className={`flex items-center gap-1 whitespace-nowrap shrink-0 rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-2.5 py-1 font-medium text-[#e2e8f0] hover:brightness-110`}
+              >
+                {autoFragSim ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+                {autoFragSim ? '暂停' : '继续'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSimRefreshCountdown(3);
+                  stepSnowfieldSimulation(true);
+                }}
+                className={`flex items-center gap-1 whitespace-nowrap shrink-0 rounded-lg px-2.5 py-1 font-semibold text-white hover:brightness-110 ${seasonal.accentBg}`}
+              >
+                <RefreshCw className="h-3 w-3" />
+                立即刷新
+              </button>
             </div>
           </div>
 
-          <div>
-            <div className="text-xs text-[#94a3b8]">大厅 Tartarus 进度</div>
-            <div className="mt-1 flex items-center gap-2.5">
-              <span className="font-mono text-base font-semibold tabular-nums text-white">
-                {serverFrag}/{NEED_FRAG}
-              </span>
-              <div className="flex flex-1 gap-1">
-                {[1, 2, 3, 4, 5].map((i) => (
-                  <span
-                    key={i}
-                    className={`h-1.5 flex-1 rounded-full transition-all duration-300 ease-out ${
-                      i <= serverFrag ? seasonal.switchOnBg : 'bg-white/15'
-                    }`}
-                  />
-                ))}
+          {/* Continuous + 5-Milestone Segmented Progress Bar */}
+          <div className="relative mt-3 h-3 w-full overflow-hidden rounded-full bg-white/10">
+            <div
+              className={`h-full rounded-full transition-all duration-500 ease-out ${
+                serverFrag >= NEED_FRAG
+                  ? 'bg-gradient-to-r from-[#38bdf8] via-[#34d399] to-[#4ade80]'
+                  : 'bg-gradient-to-r from-[#38bdf8] to-[#818cf8]'
+              }`}
+              style={{
+                width: `${Math.min(100, Math.max(0, (serverFrag / NEED_FRAG) * 100))}%`,
+              }}
+            />
+            <div className="pointer-events-none absolute inset-0 grid grid-cols-5">
+              {[1, 2, 3, 4, 5].map((seg) => (
+                <div
+                  key={seg}
+                  className={seg < 5 ? 'border-r border-[#0f172a]/70' : ''}
+                />
+              ))}
+            </div>
+          </div>
+
+          {/* Clear Sub-metrics */}
+          <div className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
+            <div>
+              <div className="text-[#94a3b8]">地图待拾雪域碎片</div>
+              <div
+                className={`mt-0.5 font-mono text-sm font-semibold tabular-nums ${
+                  mapFragments > 0 ? 'text-[#7dd3fc]' : 'text-white'
+                }`}
+              >
+                {mapFragments} 枚
               </div>
             </div>
-            <div
-              className={`mt-1 text-[11px] font-medium transition-colors duration-200 ${
-                serverFrag >= NEED_FRAG ? 'text-[#4ade80]' : 'text-[#94a3b8]'
-              }`}
-            >
-              {serverFrag >= NEED_FRAG ? 'Tartarus 已解锁 (5/5)' : '未解锁 Tartarus'}
+            <div>
+              <div className="text-[#94a3b8]">本局已收集</div>
+              <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-white">
+                {myFrag} 枚
+              </div>
+            </div>
+            <div>
+              <div className="text-[#94a3b8]">Tartarus 解锁状态</div>
+              <div
+                className={`mt-0.5 text-sm font-semibold ${
+                  serverFrag >= NEED_FRAG ? 'text-[#4ade80]' : 'text-[#cbd5e1]'
+                }`}
+              >
+                {serverFrag >= NEED_FRAG
+                  ? '已解锁 (5/5)'
+                  : `还差 ${NEED_FRAG - serverFrag} 枚`}
+              </div>
+            </div>
+            <div>
+              <div className="text-[#94a3b8]">实时追踪 ({lastRefreshLabel})</div>
+              <div className="mt-0.5 truncate text-xs font-medium text-[#cbd5e1]" title={simPhaseLabel}>
+                {simPhaseLabel}
+              </div>
             </div>
           </div>
+        </div>
 
+        {/* Secondary Telemetry Strip */}
+        <div className="grid grid-cols-2 gap-4 border-b border-white/10 py-3.5 sm:grid-cols-3">
           <div>
             <div className="text-xs text-[#94a3b8]">神秘眼镜状态</div>
             <div
-              className={`mt-1 text-base font-semibold ${
+              className={`mt-1 text-sm font-semibold ${
                 gotGlasses || mapGlasses > 0 ? 'text-[#38bdf8]' : 'text-[#cbd5e1]'
               }`}
             >
@@ -513,8 +719,19 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
           </div>
 
           <div>
+            <div className="text-xs text-[#94a3b8]">Chad Boss 状态</div>
+            <div
+              className={`mt-1 text-sm font-semibold ${
+                mapChadActive ? 'text-[#fde047]' : 'text-[#cbd5e1]'
+              }`}
+            >
+              {mapChadActive ? '在场 (已锁换服)' : '未出现'}
+            </div>
+          </div>
+
+          <div>
             <div className="text-xs text-[#94a3b8]">当前回合模式</div>
-            <div className="mt-1 text-base font-semibold text-white">
+            <div className="mt-1 text-sm font-semibold text-white">
               {roundMode}
             </div>
           </div>
@@ -715,8 +932,8 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
                   </thead>
                   <tbody className="divide-y divide-white/10 text-xs">
                     <tr>
-                      <td className="px-4 py-3 font-medium text-[#fca5a5]">血月碎片 (Fragment)</td>
-                      <td className="px-4 py-3 text-[#94a3b8]">触发碎片锁，凑齐 5 个解锁 Tartarus</td>
+                      <td className="px-4 py-3 font-medium text-[#7dd3fc]">雪域 / 血月碎片 (Fragment)</td>
+                      <td className="px-4 py-3 text-[#94a3b8]">触发碎片锁，凑齐 5 枚解锁 Tartarus</td>
                       <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-white">
                         {mapFragments}
                       </td>
@@ -1177,6 +1394,133 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
         </div>
         )}
       </aside>
+
+      {/* Bottom Recharts Snowfield Fragment Collection Trend Chart */}
+      <section
+        className={`rounded-xl border ${seasonal.border} ${seasonal.surfaceBg} p-4 sm:p-6 lg:col-span-12`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+          <div className="flex items-start gap-2.5">
+            <TrendingUp className="mt-0.5 h-4 w-4 shrink-0 text-[#38bdf8]" />
+            <div>
+              <h3 className="text-sm font-semibold text-white">雪域碎片收集趋势分析图</h3>
+              <p className="mt-0.5 text-xs text-[#94a3b8]">
+                通过时间序列折线实时观测大厅累计进度、本局拾取与地图待拾碎片的变化规律
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 text-xs">
+            <div className="text-[#94a3b8]">
+              采样点{' '}
+              <span className="font-mono font-semibold tabular-nums text-white">
+                {fragHistory.length}
+              </span>
+            </div>
+            <div className="text-[#94a3b8]">
+              当前大厅{' '}
+              <span
+                className={`font-mono font-semibold tabular-nums ${
+                  serverFrag >= NEED_FRAG ? 'text-[#4ade80]' : 'text-[#38bdf8]'
+                }`}
+              >
+                {serverFrag}/{NEED_FRAG}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setFragHistory([
+                  {
+                    time: formatTrendTime(new Date()),
+                    serverFrag,
+                    myFrag,
+                    mapFrag: mapFragments,
+                  },
+                ])
+              }
+              className={`flex items-center gap-1 whitespace-nowrap shrink-0 rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-2.5 py-1.5 font-medium text-[#e2e8f0] hover:brightness-110`}
+            >
+              <RotateCcw className="h-3 w-3" />
+              清空记录
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-4 h-64 w-full min-w-0">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={fragHistory} margin={{ top: 10, right: 16, left: 0, bottom: 4 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.08)" />
+              <XAxis
+                dataKey="time"
+                stroke="rgba(255,255,255,0.16)"
+                tick={{ fill: '#94a3b8', fontSize: 11 }}
+                minTickGap={20}
+              />
+              <YAxis
+                allowDecimals={false}
+                domain={[0, 6]}
+                width={28}
+                stroke="rgba(255,255,255,0.16)"
+                tick={{ fill: '#94a3b8', fontSize: 11 }}
+              />
+              <Tooltip
+                contentStyle={{
+                  backgroundColor: '#0f172a',
+                  border: '1px solid rgba(255,255,255,0.15)',
+                  borderRadius: '8px',
+                  fontSize: '12px',
+                  color: '#f8fafc',
+                }}
+                labelStyle={{ color: '#94a3b8', marginBottom: '4px' }}
+              />
+              <Legend wrapperStyle={{ fontSize: '12px', color: '#cbd5e1', paddingTop: '6px' }} />
+              <ReferenceLine
+                y={NEED_FRAG}
+                stroke="#4ade80"
+                strokeDasharray="4 4"
+                label={{
+                  value: 'Tartarus 解锁线 (5)',
+                  position: 'insideTopRight',
+                  fill: '#4ade80',
+                  fontSize: 11,
+                }}
+              />
+              <Line
+                type="monotone"
+                dataKey="serverFrag"
+                name="大厅累计进度"
+                stroke="#38bdf8"
+                strokeWidth={2.5}
+                dot={{ r: 3, fill: '#38bdf8' }}
+                activeDot={{ r: 5 }}
+                animationDuration={300}
+              />
+              <Line
+                type="monotone"
+                dataKey="myFrag"
+                name="本局已收集"
+                stroke="#4ade80"
+                strokeWidth={2}
+                dot={{ r: 2.5, fill: '#4ade80' }}
+                activeDot={{ r: 4.5 }}
+                animationDuration={300}
+              />
+              <Line
+                type="monotone"
+                dataKey="mapFrag"
+                name="地图待拾碎片"
+                stroke="#fbbf24"
+                strokeWidth={1.8}
+                strokeDasharray="4 3"
+                dot={false}
+                activeDot={{ r: 4 }}
+                animationDuration={300}
+              />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      </section>
     </div>
   );
 };

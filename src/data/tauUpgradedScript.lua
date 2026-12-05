@@ -76,7 +76,12 @@ local Track = { kF = {}, kG = {}, kChad = {}, kI = {}, kCI = {}, kK = {}, kLoot 
 local S = {
     myF = 0, gotG = false, gotI = false, serverFrag = 0, NEED_FRAG = 5,
     modeName = "Standard", isSpecial = false, lastLobbyRead = 0,
-    tried = {}, isMin = false, disposed = false, conns = {},
+    modeValObj = nil, lastModeSearch = 0, scanning = false, isMoving = false,
+    tried = setmetatable({}, {__mode = "k"}),
+    failCounts = setmetatable({}, {__mode = "k"}),
+    ignoredPickups = setmetatable({}, {__mode = "k"}),
+    espItems = {}, lastEspLabels = true,
+    isMin = false, disposed = false, conns = {},
     joinTime = tick(), emptyStreak = 0, foundRound = false, sawLoot = false,
     lockNoHop = false, rejoining = false, pendingHop = false,
     lastFullScan = 0, lastHelpFire = 0, lastLootTick = 0, lastEspTick = 0,
@@ -118,42 +123,84 @@ local function isPlayerDescendant(o)
     return false
 end
 
+local function isLobbyOrDisplay(o)
+    local lobby = workspace:FindFirstChild("Lobby")
+    if lobby and (o == lobby or o:IsDescendantOf(lobby)) then return true end
+    local cur = o.Parent
+    for _ = 1, 5 do
+        if not cur or cur == workspace then break end
+        local n = string.lower(cur.Name)
+        if string.find(n, "lobby", 1, true)
+            or string.find(n, "showcase", 1, true)
+            or string.find(n, "shop", 1, true)
+            or string.find(n, "display", 1, true)
+            or string.find(n, "leaderboard", 1, true)
+            or string.find(n, "statue", 1, true)
+            or string.find(n, "trophy", 1, true)
+            or string.find(n, "viproom", 1, true) then
+            return true
+        end
+        cur = cur.Parent
+    end
+    return false
+end
+
+local function isTrackableClass(o)
+    return o and o.Parent and (o:IsA("Model") or o:IsA("BasePart") or o:IsA("Tool"))
+end
+
+local function nameLooksKey(name)
+    local n = string.lower(tostring(name or ""))
+    return n == "key"
+        or string.find(n, "shelter key", 1, true) ~= nil
+        or string.find(n, "shelterkey", 1, true) ~= nil
+        or string.find(n, "bunker key", 1, true) ~= nil
+        or string.find(n, "bunkerkey", 1, true) ~= nil
+        or string.find(n, "钥匙", 1, true) ~= nil
+        or string.match(n, "^key[%s_%-]?%d*$") ~= nil
+        or string.match(n, "[%s_%-]key[%s_%-]?%d*$") ~= nil
+end
+
 local function isF(o)
-    if not o or not o.Parent or isPlayerDescendant(o) then return false end
-    if not nameLooksFrag(o.Name) then return false end
+    if not isTrackableClass(o) or not nameLooksFrag(o.Name) then return false end
     if o.Parent ~= workspace and nameLooksFrag(o.Parent.Name) then return false end
-    return true
+    return not isPlayerDescendant(o) and not isLobbyOrDisplay(o)
 end
 
 local function isG(o)
-    if not o or not o.Parent or isPlayerDescendant(o) then return false end
-    if not inL(o.Name, Lists.Glass) then return false end
-    if inL(o.Parent.Name, Lists.Glass) then return false end
-    return true
+    if not isTrackableClass(o) or not inL(o.Name, Lists.Glass) then return false end
+    if o.Parent ~= workspace and inL(o.Parent.Name, Lists.Glass) then return false end
+    return not isPlayerDescendant(o) and not isLobbyOrDisplay(o)
 end
 
 local function isChad(o)
-    if not o or not o.Parent or isPlayerDescendant(o) then return false end
-    if not (o:IsA("Model") or o:IsA("BasePart")) then return false end
+    if not o or not o.Parent or not (o:IsA("Model") or o:IsA("BasePart")) then return false end
     if not inL(o.Name, Lists.Chad) then return false end
     if o.Parent ~= workspace and inL(o.Parent.Name, Lists.Chad) then return false end
-    return true
+    return not isPlayerDescendant(o) and not isLobbyOrDisplay(o)
 end
 
 local function isCursedIdol(o)
-    return o and o.Parent and not isPlayerDescendant(o) and inL(o.Name, Lists.CursedIdol)
+    if not isTrackableClass(o) or not inL(o.Name, Lists.CursedIdol) then return false end
+    if o.Parent ~= workspace and inL(o.Parent.Name, Lists.CursedIdol) then return false end
+    return not isPlayerDescendant(o) and not isLobbyOrDisplay(o)
 end
 
 local function isIdol(o)
-    return o and o.Parent and not isPlayerDescendant(o) and not isCursedIdol(o) and inL(o.Name, Lists.Idol)
+    if not isTrackableClass(o) or inL(o.Name, Lists.CursedIdol) or not inL(o.Name, Lists.Idol) then return false end
+    if o.Parent ~= workspace and inL(o.Parent.Name, Lists.Idol) then return false end
+    return not isPlayerDescendant(o) and not isLobbyOrDisplay(o)
 end
 
 local function isKey(o)
-    return o and o.Parent and not isPlayerDescendant(o) and inL(o.Name, Lists.Key)
+    if not isTrackableClass(o) or not nameLooksKey(o.Name) then return false end
+    if o.Parent ~= workspace and nameLooksKey(o.Parent.Name) then return false end
+    return not isPlayerDescendant(o) and not isLobbyOrDisplay(o)
 end
 
 local function isNormalLoot(o)
-    return o and o.Parent and not isPlayerDescendant(o) and inL(o.Name, Lists.LootHint)
+    if not isTrackableClass(o) or not inL(o.Name, Lists.LootHint) then return false end
+    return not isPlayerDescendant(o) and not isLobbyOrDisplay(o)
 end
 
 local function tw(obj, dur, props, style, dir)
@@ -177,31 +224,89 @@ local function HUM()
     return c and c:FindFirstChildOfClass("Humanoid")
 end
 
-local function tweenToCFrame(targetCF)
+local function uprightCF(pos, refCF)
+    local _, yaw, _ = (refCF or CFrame.identity):ToOrientation()
+    return CFrame.new(pos) * CFrame.Angles(0, yaw, 0)
+end
+
+local function tweenToCFrame(targetCF, forceInterrupt, watchObj)
     local h = HRP()
+    local hum = HUM()
     if not h or not targetCF then return false end
+    if hum and hum.Health <= 0 then return false end
+    if targetCF.Position.Y < -180 or targetCF.Position.Y > 1800 then return false end
+    if S.isMoving and not forceInterrupt then return false end
+
     if S.activeMoveTween then
         pcall(function() S.activeMoveTween:Cancel() end)
         S.activeMoveTween = nil
     end
-    local dist = (h.Position - targetCF.Position).Magnitude
-    if not C.TweenMove or dist <= 3 or dist >= 2500 then
-        pcall(function() h.CFrame = targetCF end)
+
+    local safeGoal = uprightCF(targetCF.Position, h.CFrame)
+    local dist = (h.Position - safeGoal.Position).Magnitude
+    if dist > 2200 and not forceInterrupt then return false end
+
+    if not C.TweenMove or dist <= 5 then
+        pcall(function()
+            h.AssemblyLinearVelocity = Vector3.zero
+            h.AssemblyAngularVelocity = Vector3.zero
+            h.CFrame = safeGoal
+        end)
         return true
     end
-    local speed = math.max(60, tonumber(C.TweenSpeed) or 180)
-    local dur = math.clamp(dist / speed, 0.14, 1.8)
-    local ok = pcall(function()
+
+    S.isMoving = true
+    local c = LP.Character
+    local savedCollide = {}
+    local watchConn = nil
+    local cancelledByGone = false
+
+    local speed = math.max(80, tonumber(C.TweenSpeed) or 180)
+    local dur = math.clamp(dist / speed, 0.14, 1.5)
+
+    pcall(function()
+        if hum then hum.PlatformStand = true end
+        if c then
+            for _, p in ipairs(c:GetDescendants()) do
+                if p:IsA("BasePart") and p.CanCollide then
+                    savedCollide[p] = true
+                    p.CanCollide = false
+                end
+            end
+        end
         h.AssemblyLinearVelocity = Vector3.zero
-        local t = TweenService:Create(h, TweenInfo.new(dur, Enum.EasingStyle.Linear), {CFrame = targetCF})
+        h.AssemblyAngularVelocity = Vector3.zero
+
+        local t = TweenService:Create(h, TweenInfo.new(dur, Enum.EasingStyle.Linear), {CFrame = safeGoal})
         S.activeMoveTween = t
+        if watchObj then
+            watchConn = watchObj.AncestryChanged:Connect(function(_, newPar)
+                if not newPar then
+                    cancelledByGone = true
+                    pcall(function() t:Cancel() end)
+                end
+            end)
+        end
         t:Play()
         t.Completed:Wait()
         if S.activeMoveTween == t then S.activeMoveTween = nil end
-        h.AssemblyLinearVelocity = Vector3.zero
     end)
-    if not ok then pcall(function() h.CFrame = targetCF end) end
-    return true
+
+    if watchConn then pcall(function() watchConn:Disconnect() end) end
+    pcall(function()
+        if h and h.Parent then
+            h.AssemblyLinearVelocity = Vector3.zero
+            h.AssemblyAngularVelocity = Vector3.zero
+        end
+        if hum and hum.Parent then hum.PlatformStand = false end
+        if not C.Noclip then
+            for p in pairs(savedCollide) do
+                if p and p.Parent then p.CanCollide = true end
+            end
+        end
+    end)
+    S.isMoving = false
+    return not cancelledByGone
 end
 
 local function best(o)
@@ -259,6 +364,9 @@ local function resetRoundState(reason)
     S.gotI = false
     S.emptyStreak = 0
     S.joinTime = tick()
+    S.failCounts = setmetatable({}, {__mode = "k"})
+    S.ignoredPickups = setmetatable({}, {__mode = "k"})
+    S.tried = setmetatable({}, {__mode = "k"})
     N("新回合已重置状态锁 (" .. tostring(reason or "Map") .. ")")
 end
 
@@ -766,32 +874,44 @@ local function readLobbyFrag()
 end
 
 local function detectCurrentMode()
-    local detected = nil
+    if S.modeValObj and S.modeValObj.Parent then
+        local val = tostring(S.modeValObj.Value or "")
+        if val ~= "" then
+            S.modeName = val
+            S.isSpecial = inL(val, Lists.SpecialModes)
+        end
+        return
+    end
+    local now = tick()
+    if now - S.lastModeSearch < 15 then return end
+    S.lastModeSearch = now
+    local detectedObj = nil
     pcall(function()
-        for _, root in ipairs({workspace, game:GetService("ReplicatedStorage")}) do
-            for _, obj in ipairs(root:GetDescendants()) do
-                if obj:IsA("StringValue") then
-                    local nm = string.lower(obj.Name)
-                    if string.find(nm, "mode") or string.find(nm, "disaster") or string.find(nm, "gamemode") then
-                        if obj.Value ~= "" then detected = obj.Value break end
-                    end
+        local rs = game:GetService("ReplicatedStorage")
+        for i, obj in ipairs(rs:GetDescendants()) do
+            if obj:IsA("StringValue") then
+                local nm = string.lower(obj.Name)
+                if string.find(nm, "mode", 1, true) or string.find(nm, "disaster", 1, true) or string.find(nm, "gamemode", 1, true) then
+                    if obj.Value ~= "" then detectedObj = obj break end
                 end
             end
-            if detected then break end
+            if i % 350 == 0 then task.wait() end
         end
     end)
-    if detected then
-        S.modeName = detected
-        S.isSpecial = inL(detected, Lists.SpecialModes)
+    if detectedObj then
+        S.modeValObj = detectedObj
+        S.modeName = detectedObj.Value
+        S.isSpecial = inL(detectedObj.Value, Lists.SpecialModes)
     end
 end
 
--- ESP + 距离标签
+-- ESP + 距离标签（零重建卡顿优化）
 local espFolder = Instance.new("Folder", Gui)
 espFolder.Name = "tau_esp"
 
 local function clrESP()
     for _, c in ipairs(espFolder:GetChildren()) do c:Destroy() end
+    table.clear(S.espItems)
 end
 
 local function addESP(o, col, tagText)
@@ -818,8 +938,24 @@ local function addESP(o, col, tagText)
             lbl.TextSize = 11
             lbl.Text = string.format("%s [%dm]", tagText, dist)
             Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 5)
+            table.insert(S.espItems, {part = part, lbl = lbl, tag = tagText, lastDist = dist})
         end
     end)
+end
+
+local function refreshESPDistances()
+    local h = HRP()
+    if not h then return end
+    local hp = h.Position
+    for _, entry in ipairs(S.espItems) do
+        if entry.part and entry.part.Parent and entry.lbl and entry.lbl.Parent then
+            local dist = math.floor((entry.part.Position - hp).Magnitude)
+            if math.abs(dist - entry.lastDist) >= 2 then
+                entry.lastDist = dist
+                entry.lbl.Text = string.format("%s [%dm]", entry.tag, dist)
+            end
+        end
+    end
 end
 
 local function countTable(tbl)
@@ -833,12 +969,13 @@ end
 local function scanNearestHazard()
     local h = HRP()
     if not h then S.nearestHazard = nil return end
+    local lobby = workspace:FindFirstChild("Lobby")
     local minDist, minName = nil, nil
     pcall(function()
         for _, ch in ipairs(workspace:GetChildren()) do
-            if ch ~= funFolder and ch ~= LP.Character and inL(ch.Name, Lists.Hazards) then
+            if ch ~= funFolder and ch ~= LP.Character and ch ~= lobby and inL(ch.Name, Lists.Hazards) then
                 local p = best(ch)
-                if p then
+                if p and math.abs(p.Position.Y - h.Position.Y) < 95 then
                     local d = (p.Position - h.Position).Magnitude
                     if not minDist or d < minDist then minDist = d; minName = ch.Name end
                 end
@@ -848,23 +985,43 @@ local function scanNearestHazard()
     S.nearestHazard = minDist and {dist = math.floor(minDist), name = minName} or nil
 end
 
-local function fullScan()
+local function isValidWorldItem(o)
+    local p = best(o)
+    if not p then return false end
+    local y = p.Position.Y
+    return y > -180 and y < 1800
+end
+
+local function fullScan(yieldBudget)
+    if S.scanning then
+        return countTable(Track.kF), countTable(Track.kG), countTable(Track.kChad)
+    end
+    S.scanning = true
     for _, tbl in pairs(Track) do
         for o in pairs(tbl) do if not o or not o.Parent then tbl[o] = nil end end
     end
     local prevF, prevC = countTable(Track.kF), countTable(Track.kChad)
     pcall(function()
-        for _, o in ipairs(workspace:GetDescendants()) do
-            if isF(o) then Track.kF[o] = true
-            elseif isG(o) then Track.kG[o] = true
-            elseif isChad(o) then Track.kChad[o] = true
-            elseif isCursedIdol(o) then Track.kCI[o] = true
-            elseif isIdol(o) then Track.kI[o] = true
-            elseif isKey(o) then Track.kK[o] = true
-            elseif isNormalLoot(o) then Track.kLoot[o] = true end
+        local list = workspace:GetDescendants()
+        for i = 1, #list do
+            if S.disposed then break end
+            local o = list[i]
+            if o and o.Parent then
+                if isF(o) then Track.kF[o] = true
+                elseif isG(o) then Track.kG[o] = true
+                elseif isChad(o) then Track.kChad[o] = true
+                elseif isCursedIdol(o) then Track.kCI[o] = true
+                elseif isIdol(o) then Track.kI[o] = true
+                elseif isKey(o) then Track.kK[o] = true
+                elseif isNormalLoot(o) then Track.kLoot[o] = true end
+            end
+            if yieldBudget and i % 350 == 0 then
+                task.wait()
+            end
         end
     end)
     S.lastFullScan = tick()
+    S.scanning = false
     local fc, gc, cc = countTable(Track.kF), countTable(Track.kG), countTable(Track.kChad)
     if fc > 0 or cc > 0 then markHasFrag(cc > 0 and "Chad在场" or "scan") end
     if gc > 0 then S.sawLoot = true end
@@ -874,56 +1031,101 @@ local function fullScan()
 end
 
 local function pickup(o, typ)
+    if not o or not o.Parent or S.isMoving or S.ignoredPickups[o] then return end
+    if S.tried[o] and tick() < S.tried[o] then return end
+    local h = HRP()
+    local hum = HUM()
+    local part = best(o)
+    if not h or not hum or hum.Health <= 0 or not part then return end
+    if isLobbyOrDisplay(o) or part.Position.Y < -180 or part.Position.Y > 1800 then
+        S.ignoredPickups[o] = true
+        return
+    end
+    if (part.Position - h.Position).Magnitude > 1800 then
+        S.ignoredPickups[o] = true
+        return
+    end
+
+    S.tried[o] = tick() + 6
+    if typ == "Fragment" or typ == "Glasses" then markHasFrag("pickup") end
+
+    local arrived = tweenToCFrame(CFrame.new(part.Position + Vector3.new(0, 2.5, 0)), false, o)
+    if not arrived or not o or not o.Parent then
+        if not o or not o.Parent then
+            if typ == "Fragment" then
+                S.myF = S.myF + 1
+                S.serverFrag = math.min(S.NEED_FRAG, S.serverFrag + 1)
+                N("碎片 +" .. tostring(S.myF))
+                pcall(readLobbyFrag)
+            elseif typ == "Glasses" then
+                S.gotG = true; N("眼镜已捡")
+            elseif typ == "Idol" then
+                S.gotI = true; N("Idol 已捡")
+            end
+        end
+        return
+    end
+
     pcall(function()
-        if not o or not o.Parent then return end
-        local key = tostring(o)
-        if S.tried[key] and tick() - S.tried[key] < 0.8 then return end
-        S.tried[key] = tick()
-        if typ == "Fragment" or typ == "Glasses" then markHasFrag("pickup") end
-        local h = HRP()
-        local part = best(o)
-        if not h or not part then return end
-        tweenToCFrame(part.CFrame + Vector3.new(0, 2, 0))
         local pr = o:FindFirstChildWhichIsA("ProximityPrompt", true)
         if pr and typeof(fireproximityprompt) == "function" then pcall(fireproximityprompt, pr) end
+        local cd = o:FindFirstChildWhichIsA("ClickDetector", true)
+        if cd and typeof(fireclickdetector) == "function" then pcall(fireclickdetector, cd) end
         if typeof(firetouchinterest) == "function" then
-            pcall(function() firetouchinterest(h, part, 0); firetouchinterest(h, part, 1) end)
-        end
-        task.delay(0.4, function()
-            if not o or not o.Parent then
-                if typ == "Fragment" then
-                    S.myF = S.myF + 1
-                    S.serverFrag = math.min(S.NEED_FRAG, S.serverFrag + 1)
-                    N("碎片 +" .. tostring(S.myF))
-                    pcall(readLobbyFrag)
-                elseif typ == "Glasses" then
-                    S.gotG = true; N("眼镜已捡")
-                elseif typ == "Idol" then
-                    S.gotI = true; N("Idol 已捡")
-                end
+            local curH = HRP()
+            if curH and part and part.Parent then
+                pcall(function() firetouchinterest(curH, part, 0); task.wait(0.05); firetouchinterest(curH, part, 1) end)
             end
-        end)
+        end
+    end)
+
+    task.delay(0.45, function()
+        if not o or not o.Parent then
+            S.failCounts[o] = nil
+            if typ == "Fragment" then
+                S.myF = S.myF + 1
+                S.serverFrag = math.min(S.NEED_FRAG, S.serverFrag + 1)
+                N("碎片 +" .. tostring(S.myF))
+                pcall(readLobbyFrag)
+            elseif typ == "Glasses" then
+                S.gotG = true; N("眼镜已捡")
+            elseif typ == "Idol" then
+                S.gotI = true; N("Idol 已捡")
+            end
+        else
+            local fails = (S.failCounts[o] or 0) + 1
+            S.failCounts[o] = fails
+            S.tried[o] = tick() + (fails == 1 and 8 or 25)
+            if fails >= 3 then
+                S.ignoredPickups[o] = true
+                Track.kF[o] = nil; Track.kG[o] = nil; Track.kI[o] = nil
+            end
+        end
     end)
 end
 
 B.Shel.MouseButton1Click:Connect(function()
     local h = HRP()
     if not h then N("无角色") return end
-    for o in pairs(Track.kK) do
-        if o and o.Parent then pickup(o, "Key"); task.wait(0.2) break end
-    end
-    for _, o in ipairs(workspace:GetDescendants()) do
-        if inL(o.Name, Lists.Shel) then
-            local p = best(o)
-            if p then
-                tweenToCFrame(p.CFrame + Vector3.new(0, 4, 0))
-                local pr = o:FindFirstChildWhichIsA("ProximityPrompt", true)
-                if pr and typeof(fireproximityprompt) == "function" then pcall(fireproximityprompt, pr) end
-                N("已到避难所"); return
+    task.spawn(function()
+        for o in pairs(Track.kK) do
+            if o and o.Parent and not S.ignoredPickups[o] then
+                pickup(o, "Key"); task.wait(0.2) break
             end
         end
-    end
-    N("未找到避难所")
+        for _, o in ipairs(workspace:GetDescendants()) do
+            if not isLobbyOrDisplay(o) and inL(o.Name, Lists.Shel) then
+                local p = best(o)
+                if p and p.Position.Y > -180 and p.Position.Y < 1800 then
+                    tweenToCFrame(CFrame.new(p.Position + Vector3.new(0, 4, 0)), true)
+                    local pr = o:FindFirstChildWhichIsA("ProximityPrompt", true)
+                    if pr and typeof(fireproximityprompt) == "function" then pcall(fireproximityprompt, pr) end
+                    N("已到避难所"); return
+                end
+            end
+        end
+        N("未找到避难所")
+    end)
 end)
 
 local function fireCallForHelp(why)
@@ -1040,9 +1242,9 @@ B.ResetCfg.MouseButton1Click:Connect(function()
 end)
 
 table.insert(S.conns, workspace.DescendantAdded:Connect(function(o)
-    if S.disposed then return end
+    if S.disposed or not isTrackableClass(o) then return end
     task.defer(function()
-        if S.disposed then return end
+        if S.disposed or not o or not o.Parent then return end
         pcall(function()
             if isF(o) then Track.kF[o] = true; markHasFrag("出现碎片"); playChime(Gui)
             elseif isG(o) then Track.kG[o] = true; S.sawLoot = true; playChime(Gui)
@@ -1071,10 +1273,10 @@ end
 
 local function isProtectedFunPart(p)
     if not p or not p.Parent or not p:IsA("BasePart") then return true end
-    if p.Anchored or p:IsA("Terrain") or p:IsDescendantOf(funFolder) or isPlayerDescendant(p) then return true end
-    if isF(p) or isG(p) or isChad(p) or isIdol(p) or isCursedIdol(p) or isKey(p) then return true end
+    if p.Anchored or p:IsA("Terrain") or p:IsDescendantOf(funFolder) or isPlayerDescendant(p) or isLobbyOrDisplay(p) then return true end
     if Track.kF[p] or Track.kG[p] or Track.kChad[p] or Track.kI[p] or Track.kK[p] then return true end
-    if p.Parent and (nameLooksFrag(p.Parent.Name) or inL(p.Parent.Name, Lists.Glass) or inL(p.Parent.Name, Lists.Chad) or inL(p.Parent.Name, Lists.Idol) or inL(p.Parent.Name, Lists.Key)) then
+    if isF(p) or isG(p) or isChad(p) or isIdol(p) or isCursedIdol(p) or isKey(p) then return true end
+    if p.Parent and (nameLooksFrag(p.Parent.Name) or inL(p.Parent.Name, Lists.Glass) or inL(p.Parent.Name, Lists.Chad) or inL(p.Parent.Name, Lists.Idol) or nameLooksKey(p.Parent.Name)) then
         return true
     end
     return false
@@ -1085,14 +1287,32 @@ local function scanFunParts()
     local h = HRP()
     if not h then return end
     local rad = C.FunRadius or 110
-    pcall(function()
-        for _, o in ipairs(workspace:GetDescendants()) do
-            if o:IsA("BasePart") and not isProtectedFunPart(o) and (o.Position - h.Position).Magnitude <= rad then
+    local okSpatial = pcall(function()
+        local op = OverlapParams.new()
+        op.FilterType = Enum.RaycastFilterType.Exclude
+        local excl = {funFolder}
+        if LP.Character then table.insert(excl, LP.Character) end
+        local lobby = workspace:FindFirstChild("Lobby")
+        if lobby then table.insert(excl, lobby) end
+        op.FilterDescendantsInstances = excl
+        local hits = workspace:GetPartBoundsInRadius(h.Position, rad, op)
+        for _, o in ipairs(hits) do
+            if not isProtectedFunPart(o) then
                 table.insert(Fun.parts, o)
                 if #Fun.parts >= 48 then break end
             end
         end
     end)
+    if not okSpatial then
+        pcall(function()
+            for _, o in ipairs(workspace:GetDescendants()) do
+                if o:IsA("BasePart") and not isProtectedFunPart(o) and (o.Position - h.Position).Magnitude <= rad then
+                    table.insert(Fun.parts, o)
+                    if #Fun.parts >= 48 then break end
+                end
+            end
+        end)
+    end
     L.FunStat.Text = string.format("已捕获散落方块: %d | 半径: %d", #Fun.parts, rad)
 end
 
@@ -1226,7 +1446,9 @@ table.insert(S.conns, RunService.Heartbeat:Connect(function(dt)
                 ColorSequenceKeypoint.new(1, Color3.fromRGB(192, 132, 252)),
             })
         end
-        pcall(function() h.CFrame = h.CFrame * CFrame.Angles(0, dt * 14, 0) end)
+        if not S.isMoving then
+            pcall(function() h.CFrame = h.CFrame * CFrame.Angles(0, dt * 14, 0) end)
+        end
     elseif Fun.rainbowTrail then
         pcall(function() Fun.rainbowTrail:Destroy() end) Fun.rainbowTrail = nil
     end
@@ -1254,15 +1476,20 @@ UI.ClB.MouseButton1Click:Connect(shutdownScript)
 -- 主循环
 task.spawn(function()
     pcall(loadConfig)
-    pcall(fullScan)
+    task.spawn(function() pcall(fullScan, true); pcall(detectCurrentMode) end)
     pcall(readLobbyFrag)
     S.lastLobbyRead = tick()
     while not S.disposed and Gui and Gui.Parent do
         pcall(function()
             local now = tick()
             if C.Fullbright then applyFullbright() end
-            if now - S.lastFullScan >= 2 then fullScan(); detectCurrentMode() end
-            if now - S.lastLobbyRead >= 120 then S.lastLobbyRead = now; readLobbyFrag() end
+            if now - S.lastFullScan >= 12 and not S.scanning then
+                task.spawn(function() fullScan(true); detectCurrentMode() end)
+            elseif now - S.lastFullScan >= 2 then
+                scanNearestHazard()
+                detectCurrentMode()
+            end
+            if now - S.lastLobbyRead >= 120 then S.lastLobbyRead = now; task.spawn(readLobbyFrag) end
 
             local fc, gc, cc = countTable(Track.kF), countTable(Track.kG), countTable(Track.kChad)
             local ic, cic, kc, lc = countTable(Track.kI), countTable(Track.kCI), countTable(Track.kK), countTable(Track.kLoot)
@@ -1282,13 +1509,12 @@ task.spawn(function()
                 L.Hazard.Text = string.format("最近危险: %s (%dm)", S.nearestHazard.name, S.nearestHazard.dist)
                 L.Hazard.TextColor3 = S.nearestHazard.dist < 58 and Color3.fromRGB(248, 113, 113) or Color3.fromRGB(253, 224, 71)
                 L.RHazard.Text = string.format("最近危险源: %s (%dm)", S.nearestHazard.name, S.nearestHazard.dist)
-                if C.AutoDodge and S.nearestHazard.dist < 52 and fc == 0 and now - S.lastDodgeTick > 2.2 then
+                local h = HRP()
+                if C.AutoDodge and not C.SafePad and not S.isMoving and S.nearestHazard.dist < 48 and fc == 0 and h and h.Position.Y < 95 and now - S.lastDodgeTick > 2.6 then
                     S.lastDodgeTick = now
-                    local h = HRP()
-                    if h then
-                        tweenToCFrame(CFrame.new(h.Position + Vector3.new(0, 42, 0)))
-                        N("AutoDodge: 躲避 " .. S.nearestHazard.name)
-                    end
+                    local dodgePos = Vector3.new(h.Position.X, math.min(h.Position.Y + 36, 115), h.Position.Z)
+                    task.spawn(function() tweenToCFrame(CFrame.new(dodgePos)) end)
+                    N("AutoDodge: 躲避 " .. S.nearestHazard.name)
                 end
             else
                 L.Hazard.Text = "最近危险源: 安全 (未发现龙卷风)"
@@ -1296,30 +1522,49 @@ task.spawn(function()
                 L.RHazard.Text = "最近危险源: 安全"
             end
 
-            if C.Auto and now - S.lastLootTick >= 0.9 then
+            if C.Auto and not S.isMoving and now - S.lastLootTick >= 1.1 then
                 S.lastLootTick = now
-                for o in pairs(Track.kF) do pickup(o, "Fragment") break end
-                if not C.OnlyFrag and not S.gotG then
-                    for o in pairs(Track.kG) do pickup(o, "Glasses") break end
+                local targetObj, targetTyp = nil, nil
+                for o in pairs(Track.kF) do
+                    if o and o.Parent and not S.ignoredPickups[o] and (not S.tried[o] or now >= S.tried[o]) and isValidWorldItem(o) then
+                        targetObj, targetTyp = o, "Fragment"; break
+                    end
                 end
-                if C.AutoIdol and not S.gotI then
-                    for o in pairs(Track.kI) do pickup(o, "Idol") break end
+                if not targetObj and not C.OnlyFrag and not S.gotG then
+                    for o in pairs(Track.kG) do
+                        if o and o.Parent and not S.ignoredPickups[o] and (not S.tried[o] or now >= S.tried[o]) and isValidWorldItem(o) then
+                            targetObj, targetTyp = o, "Glasses"; break
+                        end
+                    end
+                end
+                if not targetObj and C.AutoIdol and not S.gotI then
+                    for o in pairs(Track.kI) do
+                        if o and o.Parent and not S.ignoredPickups[o] and (not S.tried[o] or now >= S.tried[o]) and isValidWorldItem(o) then
+                            targetObj, targetTyp = o, "Idol"; break
+                        end
+                    end
+                end
+                if targetObj then
+                    task.spawn(function() pickup(targetObj, targetTyp) end)
                 end
             end
 
-            if C.ESP and now - S.lastEspTick >= 2 then
+            if C.ESP and now - S.lastEspTick >= 1.5 then
                 S.lastEspTick = now
                 local key = fc .. ":" .. gc .. ":" .. cc .. ":" .. ic .. ":" .. kc
-                if key ~= S.lastEspKey or C.ESPLabels then
+                if key ~= S.lastEspKey or C.ESPLabels ~= S.lastEspLabels then
                     S.lastEspKey = key
+                    S.lastEspLabels = C.ESPLabels
                     clrESP()
                     for o in pairs(Track.kF) do addESP(o, Color3.fromRGB(255, 70, 70), "血月碎片") end
                     for o in pairs(Track.kG) do addESP(o, Color3.fromRGB(80, 220, 220), "神秘眼镜") end
                     for o in pairs(Track.kChad) do addESP(o, Color3.fromRGB(251, 191, 36), "Chad Boss") end
                     for o in pairs(Track.kI) do addESP(o, Color3.fromRGB(190, 140, 255), "Idol") end
                     for o in pairs(Track.kK) do addESP(o, Color3.fromRGB(100, 255, 140), "钥匙") end
+                elseif C.ESPLabels then
+                    refreshESPDistances()
                 end
-            elseif not C.ESP then
+            elseif not C.ESP and S.lastEspKey ~= "" then
                 S.lastEspKey = ""; clrESP()
             end
 
@@ -1355,8 +1600,13 @@ task.spawn(function()
 end)
 
 B.ScanNow.MouseButton1Click:Connect(function()
-    local fc, gc, cc = fullScan()
-    N(string.format("扫描: 碎片 %d | 眼镜 %d | Chad %d", fc, gc, cc))
+    S.failCounts = setmetatable({}, {__mode = "k"})
+    S.ignoredPickups = setmetatable({}, {__mode = "k"})
+    S.tried = setmetatable({}, {__mode = "k"})
+    task.spawn(function()
+        local fc, gc, cc = fullScan(true)
+        N(string.format("扫描: 碎片 %d | 眼镜 %d | Chad %d", fc, gc, cc))
+    end)
 end)
 B.Reset.MouseButton1Click:Connect(function() resetRoundState("手动") end)
 B.HopNow.MouseButton1Click:Connect(function() doSmartHop("手动安全换服") end)
