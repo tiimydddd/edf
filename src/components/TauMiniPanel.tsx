@@ -1,17 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
-import {
-  Eye,
-  Glasses,
-  KeyRound,
-  Package,
-  RefreshCw,
-  ShieldCheck,
-  Snowflake,
-  Sparkles,
-  TreePine,
-  Zap,
-} from 'lucide-react';
-import { UiTheme } from '../types';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { RefreshCw, Search } from 'lucide-react';
+import { SeasonalTheme } from '../utils/seasonalTheme';
 
 const SAVE_KEY = 'tau_mini_save.json';
 const NEED_FRAG = 5;
@@ -65,42 +54,47 @@ const SIMULATED_PLAYERS = ['Alex_RBX', 'NekoWatcher', 'KiroDev', 'Luna_77', 'Sor
 
 interface Props {
   onNotify: (title: string, text: string) => void;
-  theme: UiTheme;
+  seasonal: SeasonalTheme;
 }
 
-type TauTab = '主页' | '地图物品' | '传送/求救' | '储存';
+type TauTab = '总览与控制' | '地图物品清单' | '传送与求救' | '存档';
 
-const ToggleRow: React.FC<{
+const ToggleControl: React.FC<{
   label: string;
-  on: boolean;
+  description?: string;
+  checked: boolean;
   onToggle: () => void;
-  theme: UiTheme;
-}> = ({ label, on, onToggle, theme }) => {
-  const activeBg = theme === 'christmas' ? 'bg-[#16a34a]' : 'bg-[#dc3c50]';
-  return (
-    <div className="flex h-[22px] items-center justify-between">
-      <span className="truncate pr-2 text-[11px] text-[#dcdce6]">{label}</span>
-      <button
-        onClick={onToggle}
-        className={`relative h-4 w-[36px] shrink-0 rounded-full transition-colors ${
-          on ? activeBg : 'bg-[#373741]'
-        }`}
-      >
-        <span
-          className={`absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all ${
-            on ? 'left-[22px]' : 'left-0.5'
-          }`}
-        />
-      </button>
+  seasonal: SeasonalTheme;
+}> = ({ label, description, checked, onToggle, seasonal }) => (
+  <div className="flex items-center justify-between gap-4 py-2.5">
+    <div className="min-w-0">
+      <div className="text-sm font-medium text-[#eceff4]">{label}</div>
+      {description && (
+        <div className="truncate text-xs text-[#94a3b8]">{description}</div>
+      )}
     </div>
-  );
-};
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={onToggle}
+      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 ${seasonal.accentRing} ${
+        checked ? seasonal.switchOnBg : 'bg-white/15'
+      }`}
+    >
+      <span
+        className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${
+          checked ? 'translate-x-5' : 'translate-x-0.5'
+        }`}
+      />
+    </button>
+  </div>
+);
 
-export const TauMiniPanel: React.FC<Props> = ({ onNotify, theme }) => {
+export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
   const [config, setConfig] = useState<TauConfig>(DEFAULT_CONFIG);
-  const [activeTab, setActiveTab] = useState<TauTab>('主页');
-  const [isMin, setIsMin] = useState(false);
-  const [isClosed, setIsClosed] = useState(false);
+  const [activeTab, setActiveTab] = useState<TauTab>('总览与控制');
+  const [playerQuery, setPlayerQuery] = useState('');
 
   // Simulated map & round state
   const [roundMode, setRoundMode] = useState<RoundMode>('Krampus');
@@ -125,14 +119,11 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, theme }) => {
   const [lockNoHop, setLockNoHop] = useState(false);
   const [stayElapsed, setStayElapsed] = useState(0);
 
-  const [helpText, setHelpText] = useState('求救: 待命');
-  const [helpColorClass, setHelpColorClass] = useState('text-[#8cc8ff]');
-  const [saveText, setSaveText] = useState('储存: 未操作');
-  const [saveColorClass, setSaveColorClass] = useState('text-[#b4b4c3]');
+  const [helpStatus, setHelpStatus] = useState('待命');
+  const [saveStatus, setSaveStatus] = useState('未操作');
   const [players, setPlayers] = useState<string[]>(SIMULATED_PLAYERS);
 
-  const notify = (msg: string) =>
-    onNotify(theme === 'christmas' ? '🎄 tau mini+ 圣诞版' : 'tau mini+', msg);
+  const notify = (msg: string) => onNotify('tau mini+', msg);
 
   const isSpecialNoFragMode = (SPECIAL_NO_FRAG_MODES as readonly string[]).includes(roundMode);
   const hasFragLock = lockNoHop || foundThisRound || myFrag > 0 || gotGlasses;
@@ -145,7 +136,7 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, theme }) => {
     setConfig((prev) => {
       const next = { ...prev, [key]: !prev[key] };
       if (key === 'Auto') {
-        notify(next.Auto ? 'Auto ON' : 'Auto OFF');
+        notify(next.Auto ? 'Auto 已开启' : 'Auto 已关闭');
       }
       return next;
     });
@@ -158,8 +149,7 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, theme }) => {
       const parsed = JSON.parse(raw) as { C?: Partial<TauConfig> };
       if (parsed && parsed.C) {
         setConfig((prev) => ({ ...prev, ...parsed.C }));
-        setSaveText('储存: 已读取');
-        setSaveColorClass('text-[#64c8ff]');
+        setSaveStatus('已从浏览器缓存自动恢复');
       }
     } catch {
       // ignore invalid storage
@@ -231,7 +221,7 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, theme }) => {
           setMyFrag((f) => {
             const nextF = f + 1;
             setServerFrag((sf) => Math.min(NEED_FRAG, Math.max(sf, nextF)));
-            s.notify(`血月碎片 +${nextF}`);
+            s.notify(`已拾取血月碎片 +${nextF}`);
             return nextF;
           });
           setFoundThisRound(true);
@@ -246,13 +236,13 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, theme }) => {
           setFoundThisRound(true);
           setSawLootThisRound(true);
           setLockNoHop(true);
-          s.notify('已捡神秘眼镜（留意 Chad 掉落碎片）');
+          s.notify('已拾取神秘眼镜（留意 Chad 掉落碎片）');
           return;
         }
         if (s.config.AutoIdol && !s.gotIdol && s.mapIdols > 0) {
           setMapIdols((v) => Math.max(0, v - 1));
           setGotIdol(true);
-          s.notify('已捡 Idol（已避开 Cursed Idol）');
+          s.notify('已拾取 Idol（已自动避开 Cursed Idol）');
           return;
         }
       }
@@ -260,19 +250,16 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, theme }) => {
       const stillHasLoot =
         s.mapFragments > 0 || (!s.config.OnlyFrag && s.mapGlasses > 0);
 
-      // Guard 1: Fragment lock or Lobby progress protection ALWAYS blocks hopping
       if (s.hopBlocked || stillHasLoot || !s.config.Auto) {
         setEmptyScanStreak(0);
         return;
       }
 
-      // Guard 2: Safe special-mode skip only when 0 loot, no frag lock, and lobby < threshold
       if (s.config.AutoHop && s.config.SkipSpecialMode && s.isSpecialNoFragMode) {
-        triggerSimulatedSmartHop(`跳过${s.roundMode}`);
+        triggerSimulatedSmartHop(`跳过 ${s.roundMode}`);
         return;
       }
 
-      // Guard 3: FastHop — if normal loot spawned > 0 and 0 fragments, don't wait 65s!
       const fastReady =
         s.config.FastHop && s.mapNormalLoot > 0 && s.stayElapsed >= 4;
       const stayReady = s.stayElapsed >= s.config.MinStaySec;
@@ -281,7 +268,7 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, theme }) => {
         setEmptyScanStreak((prev) => {
           const next = prev + 1;
           if (next >= 2 && !s.hopBlocked) {
-            triggerSimulatedSmartHop(fastReady ? '物资已刷且0碎片' : '空图超时');
+            triggerSimulatedSmartHop(fastReady ? '物资已刷且 0 碎片' : '空图超时');
             return 0;
           }
           return next;
@@ -294,8 +281,7 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, theme }) => {
   useEffect(() => {
     if (!config.AutoHelp) return;
     const id = window.setInterval(() => {
-      setHelpText('求救: 已 FireServer');
-      setHelpColorClass('text-[#64ff8c]');
+      setHelpStatus('已触发 CallForHelp');
     }, 4000);
     return () => window.clearInterval(id);
   }, [config.AutoHelp]);
@@ -303,12 +289,10 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, theme }) => {
   const handleSaveConfig = () => {
     try {
       window.localStorage.setItem(SAVE_KEY, JSON.stringify({ C: config }));
-      setSaveText('储存: 已保存');
-      setSaveColorClass('text-[#64dc8c]');
-      notify('已保存');
+      setSaveStatus('已保存至 localStorage');
+      notify('设置已保存');
     } catch {
-      setSaveText('储存失败');
-      setSaveColorClass('text-[#ff7864]');
+      setSaveStatus('保存失败');
     }
   };
 
@@ -316,20 +300,17 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, theme }) => {
     try {
       const raw = window.localStorage.getItem(SAVE_KEY);
       if (!raw) {
-        setSaveText('无存档/失败');
-        setSaveColorClass('text-[#ffa064]');
+        setSaveStatus('暂无本地存档');
         return;
       }
       const parsed = JSON.parse(raw) as { C?: Partial<TauConfig> };
       if (parsed && parsed.C) {
         setConfig((prev) => ({ ...prev, ...parsed.C }));
-        setSaveText('储存: 已读取');
-        setSaveColorClass('text-[#64c8ff]');
-        notify('已读取');
+        setSaveStatus('已读取本地存档');
+        notify('设置已读取');
       }
     } catch {
-      setSaveText('无存档/失败');
-      setSaveColorClass('text-[#ffa064]');
+      setSaveStatus('读取失败');
     }
   };
 
@@ -351,608 +332,607 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, theme }) => {
     notify(`进入下一局：已清本局锁（保留大厅 ${serverFrag}/${NEED_FRAG}）`);
   };
 
-  let hopBannerText = '待命';
-  let hopBannerClass = 'border-white/10 bg-[#1a2421] text-[#93c5fd]';
+  const filteredPlayers = useMemo(() => {
+    const q = playerQuery.trim().toLowerCase();
+    if (!q) return players;
+    return players.filter((p) => p.toLowerCase().includes(q));
+  }, [players, playerQuery]);
+
+  let hopGuardMessage = '待命';
+  let hopGuardColor = 'text-[#94a3b8]';
   const stillLoot = mapFragments > 0 || (!config.OnlyFrag && mapGlasses > 0);
 
   if (hasFragLock) {
-    hopBannerText = '🔒 有碎片/眼镜锁 → 禁止换服与重进';
-    hopBannerClass = 'border-[#16a34a]/50 bg-[#132a1c] text-[#86efac]';
+    hopGuardMessage = '已锁定：检测到碎片或眼镜，禁止换服与自动重进';
+    hopGuardColor = 'text-[#4ade80]';
   } else if (lobbyProtected) {
-    hopBannerText = `🔒 大厅 ${serverFrag}/${NEED_FRAG} ≥ ${config.LobbyProtectAt} → 保房不跳`;
-    hopBannerClass = 'border-[#fbbf24]/50 bg-[#2a2212] text-[#fde68a]';
+    hopGuardMessage = `已保房：大厅进度 ${serverFrag}/${NEED_FRAG} 达到保底阈值 ${config.LobbyProtectAt}/5，禁止换服`;
+    hopGuardColor = seasonal.highlightText;
   } else if (stillLoot) {
-    hopBannerText = '地图有目标物资 → 准备拾取';
-    hopBannerClass = 'border-[#38bdf8]/40 bg-[#132530] text-[#7dd3fc]';
+    hopGuardMessage = '地图存在目标物资，等待自动拾取';
+    hopGuardColor = 'text-[#38bdf8]';
   } else if (!config.Auto) {
-    hopBannerText = '请开启 Auto 自动捡取';
+    hopGuardMessage = 'Auto 未开启';
   } else if (config.AutoHop && config.SkipSpecialMode && isSpecialNoFragMode) {
-    hopBannerText = `⚡ ${roundMode} 无碎片且未达保底 → 准备安全跳服`;
-    hopBannerClass = 'border-[#fbbf24]/40 bg-[#2a1f12] text-[#fcd34d]';
+    hopGuardMessage = `${roundMode} 无碎片且未达保底阈值，准备安全换服`;
+    hopGuardColor = seasonal.highlightText;
   } else if (config.FastHop && mapNormalLoot > 0) {
-    hopBannerText = `⚡ 普通物资已刷(${mapNormalLoot})且0碎片 → 快速确认 ${emptyScanStreak}/2`;
-    hopBannerClass = 'border-[#38bdf8]/40 bg-[#132530] text-[#7dd3fc]';
+    hopGuardMessage = `普通物资点已刷新 (${mapNormalLoot}) 且 0 碎片，快速确认 ${emptyScanStreak}/2`;
+    hopGuardColor = 'text-[#38bdf8]';
   } else if (stayElapsed < config.MinStaySec) {
-    hopBannerText = `等待刷新 ${config.MinStaySec - stayElapsed}s`;
+    hopGuardMessage = `等待地图刷新 (${config.MinStaySec - stayElapsed}s)`;
   } else {
-    hopBannerText = `空图确认 ${emptyScanStreak}/2`;
-  }
-
-  const isXmas = theme === 'christmas';
-
-  if (isClosed) {
-    return (
-      <div
-        className={`flex flex-col items-center justify-center rounded-xl border p-8 text-center ${
-          isXmas
-            ? 'border-[#b91c1c]/60 bg-[#141a18]'
-            : 'border-white/10 bg-[#16161c]'
-        }`}
-      >
-        <p className="mb-3 text-sm text-[#b4b4c3]">tau_mini 面板已关闭</p>
-        <button
-          onClick={() => setIsClosed(false)}
-          className={`rounded-lg px-4 py-2 text-xs font-bold text-white hover:brightness-110 ${
-            isXmas ? 'bg-[#b91c1c]' : 'bg-[#dc3c50]'
-          }`}
-        >
-          {isXmas ? '🎄 重新加载 tau mini+ · 圣诞防坑版' : '重新加载 tau mini+'}
-        </button>
-      </div>
-    );
+    hopGuardMessage = `空图确认 ${emptyScanStreak}/2`;
   }
 
   return (
-    <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
-      {/* Main Roblox ScreenGui Replica (320x510) */}
-      <div
-        className={`overflow-hidden rounded-[12px] border shadow-2xl transition-all duration-150 select-none ${
-          isMin ? 'h-[32px] w-[180px]' : 'h-[515px] w-[320px]'
-        } ${
-          isXmas
-            ? 'border-[#d97706]/50 bg-[#121817]'
-            : 'border-white/10 bg-[#16161c]'
-        }`}
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
+      {/* Main Refurbished Console */}
+      <section
+        className={`rounded-xl border ${seasonal.border} ${seasonal.surfaceBg} p-6 lg:col-span-8`}
       >
-        {/* Title Bar */}
-        <div
-          className={`flex h-[32px] items-center justify-between px-2.5 ${
-            isXmas
-              ? 'border-b border-[#d97706]/30 bg-gradient-to-r from-[#7f1d1d] via-[#1b3a2b] to-[#1b2d24]'
-              : 'bg-[#1c1c24]'
-          }`}
-        >
-          <span className="flex items-center gap-1.5 text-[12px] font-bold text-[#fef3c7]">
-            {isXmas && <TreePine className="h-3.5 w-3.5 text-[#fbbf24]" />}
-            {isXmas ? 'tau mini+ · 圣诞防坑版' : 'tau mini+'}
-          </span>
-          <div className="flex items-center gap-1">
-            <button
-              onClick={() => setIsMin((v) => !v)}
-              className="flex h-[22px] w-[22px] items-center justify-center rounded-[5px] bg-[#2d2d37] text-sm font-bold text-white"
-            >
-              {isMin ? '+' : '-'}
-            </button>
-            <button
-              onClick={() => setIsClosed(true)}
-              className="flex h-[22px] w-[22px] items-center justify-center rounded-[5px] bg-[#b43232] text-sm font-bold text-white"
-            >
-              x
-            </button>
+        {/* Console Header */}
+        <div className="flex flex-wrap items-baseline justify-between gap-4 border-b border-white/10 pb-4">
+          <div>
+            <h2 className="text-lg font-semibold text-white">
+              tau mini+ · Tornado Alley Ultimate
+            </h2>
+            <p className="mt-0.5 text-xs text-[#94a3b8]">
+              PlaceId 2313058949 · {seasonal.dateLabel} · {seasonal.festivalName} · 当前服{' '}
+              <span className="font-mono tabular-nums">{currentJobId}</span>
+            </p>
           </div>
-        </div>
 
-        {!isMin && (
-          <div className="p-2">
-            {/* TabBar */}
-            <div
-              className={`mb-2 flex h-[28px] items-center gap-1 rounded-[7px] p-0.5 ${
-                isXmas ? 'bg-[#1a2421]' : 'bg-[#202028]'
-              }`}
-            >
-              {(['主页', '地图物品', '传送/求救', '储存'] as TauTab[]).map((tab) => {
+          <div
+            className={`flex flex-wrap items-center gap-1 rounded-lg p-1 ${seasonal.subSurfaceBg}`}
+          >
+            {(['总览与控制', '地图物品清单', '传送与求救', '存档'] as TauTab[]).map(
+              (tab) => {
                 const active = activeTab === tab;
-                const activeTabCls = isXmas
-                  ? 'bg-[#b91c1c] text-white'
-                  : 'bg-[#373746] text-white';
                 return (
                   <button
                     key={tab}
+                    type="button"
                     onClick={() => setActiveTab(tab)}
-                    className={`h-[24px] flex-1 rounded-[5px] text-[11px] font-bold transition ${
-                      active ? activeTabCls : 'text-[#a0a0af] hover:text-white'
+                    className={`whitespace-nowrap shrink-0 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                      active
+                        ? `${seasonal.accentBg} text-white`
+                        : 'text-[#94a3b8] hover:text-white'
                     }`}
                   >
                     {tab}
                   </button>
                 );
-              })}
+              },
+            )}
+          </div>
+        </div>
+
+        {/* Structured Metric Strip (Zero-Card-Sandwich, Hairline Separators) */}
+        <div className="grid grid-cols-2 gap-4 border-b border-white/10 py-4 sm:grid-cols-4">
+          <div>
+            <div className="text-xs text-[#94a3b8]">血月碎片 (地图 / 本局)</div>
+            <div className="mt-1 font-mono text-base font-semibold tabular-nums text-white">
+              {mapFragments} / {myFrag}
             </div>
+          </div>
 
-            {/* Content */}
-            <div className="h-[438px] overflow-y-auto pr-0.5">
-              {activeTab === '主页' && (
-                <div className="flex flex-col gap-1.5">
-                  {/* Structured Clear Status Cards */}
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <div className="rounded-lg border border-white/10 bg-[#1a2220] p-2">
-                      <div className="text-[10px] text-[#9ca3af]">血月碎片 (大厅)</div>
-                      <div className="mt-0.5 flex items-baseline justify-between">
-                        <span className="text-sm font-bold text-[#fca5a5]">
-                          地图 {mapFragments}
-                        </span>
-                        <span className="text-[11px] font-semibold text-[#fde68a]">
-                          {serverFrag}/{NEED_FRAG}
-                        </span>
-                      </div>
-                      <div className="mt-1 flex gap-1">
-                        {[1, 2, 3, 4, 5].map((i) => (
-                          <span
-                            key={i}
-                            className={`h-1 flex-1 rounded-full ${
-                              i <= serverFrag ? 'bg-[#ef4444]' : 'bg-white/15'
-                            }`}
-                          />
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="rounded-lg border border-white/10 bg-[#1a2220] p-2">
-                      <div className="text-[10px] text-[#9ca3af]">神秘眼镜 / 模式</div>
-                      <div className="mt-0.5 flex items-baseline justify-between">
-                        <span
-                          className={`text-sm font-bold ${
-                            gotGlasses || mapGlasses > 0
-                              ? 'text-[#67e8f9]'
-                              : 'text-[#9ca3af]'
-                          }`}
-                        >
-                          {gotGlasses
-                            ? '已捡'
-                            : mapGlasses > 0
-                            ? `有 (${mapGlasses})`
-                            : '无'}
-                        </span>
-                        <span className="text-[10px] text-[#cbd5e1]">{roundMode}</span>
-                      </div>
-                      <div className="mt-1 truncate text-[10px] text-[#9ca3af]">
-                        本局碎片: {myFrag} · 服 {currentJobId}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Guard & Hop Status Banner */}
-                  <div
-                    className={`rounded-md border px-2 py-1 text-[11px] font-medium ${hopBannerClass}`}
-                  >
-                    {hopBannerText}
-                  </div>
-
-                  {/* Feature Toggles */}
-                  <div className="mt-0.5 flex flex-col gap-1">
-                    <ToggleRow
-                      label="Auto 自动捡取"
-                      on={config.Auto}
-                      onToggle={() => toggleKey('Auto')}
-                      theme={theme}
-                    />
-                    <ToggleRow
-                      label="只捡碎片 (关=也捡眼镜招Chad)"
-                      on={config.OnlyFrag}
-                      onToggle={() => toggleKey('OnlyFrag')}
-                      theme={theme}
-                    />
-                    <ToggleRow
-                      label="自动捡 Idol (避开 Cursed)"
-                      on={config.AutoIdol}
-                      onToggle={() => toggleKey('AutoIdol')}
-                      theme={theme}
-                    />
-                    <ToggleRow
-                      label="Fullbright (夜视去暗光)"
-                      on={config.Fullbright}
-                      onToggle={() => toggleKey('Fullbright')}
-                      theme={theme}
-                    />
-                    <ToggleRow
-                      label="物品 ESP 高亮"
-                      on={config.ESP}
-                      onToggle={() => toggleKey('ESP')}
-                      theme={theme}
-                    />
-                    <ToggleRow
-                      label="空图自动换服 (过滤同服)"
-                      on={config.AutoHop}
-                      onToggle={() => toggleKey('AutoHop')}
-                      theme={theme}
-                    />
-                    <ToggleRow
-                      label="FastHop (物资已刷且0碎片快跳)"
-                      on={config.FastHop}
-                      onToggle={() => toggleKey('FastHop')}
-                      theme={theme}
-                    />
-                    <ToggleRow
-                      label="跳过覆盖模式 (带保底防坑)"
-                      on={config.SkipSpecialMode}
-                      onToggle={() => toggleKey('SkipSpecialMode')}
-                      theme={theme}
-                    />
-                    <ToggleRow
-                      label="Anti-AFK · 断线重进(有碎片锁)"
-                      on={config.AFK && config.Rejoin}
-                      onToggle={() => {
-                        const next = !(config.AFK && config.Rejoin);
-                        setConfig((p) => ({ ...p, AFK: next, Rejoin: next }));
-                      }}
-                      theme={theme}
-                    />
-                  </div>
-
-                  {/* Quick Actions */}
-                  <div className="mt-1 grid grid-cols-2 gap-1.5">
-                    <button
-                      onClick={() => {
-                        if (mapKeys > 0) {
-                          setMapKeys((k) => Math.max(0, k - 1));
-                          notify('已先拿钥匙 → 已到避难所');
-                        } else {
-                          notify(shelterAvailable ? '已到避难所' : '没找到避难所');
-                        }
-                      }}
-                      className={`h-7 rounded-[6px] text-[11px] font-bold text-white hover:brightness-110 ${
-                        isXmas ? 'bg-[#15803d]' : 'bg-[#2d2d3a]'
-                      }`}
-                    >
-                      钥匙→避难所
-                    </button>
-                    <button
-                      onClick={() => {
-                        if (hopBlocked) {
-                          notify(
-                            hasFragLock
-                              ? '防坑拦截: 检测到碎片/眼镜锁，禁止换服'
-                              : `防坑拦截: 大厅已有 ${serverFrag}/5 进度，禁止换服`,
-                          );
-                        } else {
-                          triggerSimulatedSmartHop('手动安全换服');
-                        }
-                      }}
-                      className={`h-7 rounded-[6px] text-[11px] font-bold text-white hover:brightness-110 ${
-                        isXmas ? 'bg-[#991b1b]' : 'bg-[#3b3b4f]'
-                      }`}
-                    >
-                      安全换服
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {activeTab === '地图物品' && (
-                <div className="flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between text-xs font-bold text-[#fde68a]">
-                    <span className="flex items-center gap-1">
-                      <Eye className="h-3.5 w-3.5" />
-                      当前地图扫描清单
-                    </span>
-                    <span className="text-[10px] font-normal text-[#9ca3af]">
-                      {currentJobId}
-                    </span>
-                  </div>
-
-                  <div className="space-y-1.5 text-xs">
-                    <div className="flex items-center justify-between rounded-lg bg-[#1a2220] px-2.5 py-2">
-                      <span className="flex items-center gap-1.5 text-[#fca5a5]">
-                        <Sparkles className="h-3.5 w-3.5" />
-                        血月碎片 (Fragment)
-                      </span>
-                      <span className="font-bold text-white">{mapFragments} 个</span>
-                    </div>
-
-                    <div className="flex items-center justify-between rounded-lg bg-[#1a2220] px-2.5 py-2">
-                      <span className="flex items-center gap-1.5 text-[#67e8f9]">
-                        <Glasses className="h-3.5 w-3.5" />
-                        神秘眼镜 (Sunglasses)
-                      </span>
-                      <span className="font-bold text-white">{mapGlasses} 个</span>
-                    </div>
-
-                    <div className="flex items-center justify-between rounded-lg bg-[#1a2220] px-2.5 py-2">
-                      <span className="text-[#c4b5fd]">🗿 Idol / Cursed Idol</span>
-                      <span className="font-bold text-white">
-                        {mapIdols} / {mapCursedIdols}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between rounded-lg bg-[#1a2220] px-2.5 py-2">
-                      <span className="flex items-center gap-1.5 text-[#86efac]">
-                        <KeyRound className="h-3.5 w-3.5" />
-                        钥匙 / 避难所门
-                      </span>
-                      <span className="font-bold text-white">
-                        {mapKeys} 把 / {shelterAvailable ? '有门 ✓' : '未发现'}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between rounded-lg bg-[#1a2220] px-2.5 py-2">
-                      <span className="flex items-center gap-1.5 text-[#cbd5e1]">
-                        <Package className="h-3.5 w-3.5" />
-                        普通物资点 (判断已刷图)
-                      </span>
-                      <span className="font-bold text-white">{mapNormalLoot} 个</span>
-                    </div>
-                  </div>
-
-                  <div className="rounded-lg border border-white/10 bg-[#141c1a] px-2.5 py-2 text-[11px] text-[#cbd5e1]">
-                    当前模式: <strong className="text-white">{roundMode}</strong>{' '}
-                    {isSpecialNoFragMode
-                      ? '（覆盖标准物资池）'
-                      : '（可正常刷血月碎片）'}
-                  </div>
-
-                  <button
-                    onClick={() =>
-                      notify(
-                        `扫描: 碎片${mapFragments} 眼镜${mapGlasses} 普通物资${mapNormalLoot}`,
-                      )
-                    }
-                    className="mt-1 flex h-7 w-full items-center justify-center gap-1.5 rounded-lg bg-[#15803d] text-xs font-bold text-white hover:brightness-110"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    立即全图扫描
-                  </button>
-                </div>
-              )}
-
-              {activeTab === '传送/求救' && (
-                <div className="flex flex-col gap-1.5">
-                  <div className="text-[11px] text-[#ffa064]">=== CallForHelp ===</div>
-                  <ToggleRow
-                    label="自动求救"
-                    on={config.AutoHelp}
-                    onToggle={() => toggleKey('AutoHelp')}
-                    theme={theme}
+          <div>
+            <div className="text-xs text-[#94a3b8]">大厅 Tartarus 进度</div>
+            <div className="mt-1 flex items-center gap-2.5">
+              <span className="font-mono text-base font-semibold tabular-nums text-white">
+                {serverFrag}/{NEED_FRAG}
+              </span>
+              <div className="flex flex-1 gap-1">
+                {[1, 2, 3, 4, 5].map((i) => (
+                  <span
+                    key={i}
+                    className={`h-1.5 flex-1 rounded-full ${
+                      i <= serverFrag ? seasonal.switchOnBg : 'bg-white/15'
+                    }`}
                   />
-                  <button
-                    onClick={() => {
-                      setHelpText('求救: 已 FireServer');
-                      setHelpColorClass('text-[#64ff8c]');
-                      notify('CallForHelp');
-                    }}
-                    className="h-6 w-full rounded-[6px] bg-[#7f1d1d] text-[11px] font-bold text-white hover:brightness-110"
-                  >
-                    立即 CallForHelp
-                  </button>
-                  <div className={`text-[11px] ${helpColorClass}`}>{helpText}</div>
+                ))}
+              </div>
+            </div>
+          </div>
 
-                  <div className="mt-1 text-[11px] text-[#c8b464]">玩家 (点击传送)</div>
-                  <div className="flex h-[210px] flex-col gap-0.5 overflow-y-auto rounded-[6px] bg-[#191f1d] p-1">
-                    {players.map((pl) => (
+          <div>
+            <div className="text-xs text-[#94a3b8]">神秘眼镜状态</div>
+            <div
+              className={`mt-1 text-base font-semibold ${
+                gotGlasses || mapGlasses > 0 ? 'text-[#38bdf8]' : 'text-[#cbd5e1]'
+              }`}
+            >
+              {gotGlasses ? '本局已捡' : mapGlasses > 0 ? `地图有 ${mapGlasses} 个` : '暂无'}
+            </div>
+          </div>
+
+          <div>
+            <div className="text-xs text-[#94a3b8]">当前回合模式</div>
+            <div className="mt-1 text-base font-semibold text-white">
+              {roundMode}
+            </div>
+          </div>
+        </div>
+
+        {/* Guard Status Line */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 py-3 text-xs">
+          <span className={`font-medium ${hopGuardColor}`}>{hopGuardMessage}</span>
+          <span className="font-mono tabular-nums text-[#94a3b8]">
+            已换服 {hopCount} 次
+          </span>
+        </div>
+
+        {/* Active Tab Content */}
+        <div className="pt-5">
+          {activeTab === '总览与控制' && (
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 gap-x-8 divide-y divide-white/10 sm:grid-cols-2 sm:divide-y-0">
+                <div className="divide-y divide-white/10">
+                  <ToggleControl
+                    label="Auto 自动捡取"
+                    description="自动扫描并拾取碎片、眼镜与 Idol"
+                    checked={config.Auto}
+                    onToggle={() => toggleKey('Auto')}
+                    seasonal={seasonal}
+                  />
+                  <ToggleControl
+                    label="只捡碎片（关闭 = 也捡眼镜招 Chad）"
+                    description="拾取神秘眼镜有概率触发 Chad 掉落额外碎片"
+                    checked={config.OnlyFrag}
+                    onToggle={() => toggleKey('OnlyFrag')}
+                    seasonal={seasonal}
+                  />
+                  <ToggleControl
+                    label="自动捡 Idol（避开 Cursed Idol）"
+                    description="免疫 Tartarus 局精神控制问答"
+                    checked={config.AutoIdol}
+                    onToggle={() => toggleKey('AutoIdol')}
+                    seasonal={seasonal}
+                  />
+                  <ToggleControl
+                    label="Fullbright 夜视去暗光"
+                    description="消除血月红雾与暗光视野障碍"
+                    checked={config.Fullbright}
+                    onToggle={() => toggleKey('Fullbright')}
+                    seasonal={seasonal}
+                  />
+                  <ToggleControl
+                    label="物品 ESP 高亮"
+                    description="高亮碎片、眼镜、Idol 与钥匙"
+                    checked={config.ESP}
+                    onToggle={() => toggleKey('ESP')}
+                    seasonal={seasonal}
+                  />
+                </div>
+
+                <div className="divide-y divide-white/10">
+                  <ToggleControl
+                    label="空图自动换服（过滤同服）"
+                    description="自动排除当前与已访问 JobId，优先低人数服"
+                    checked={config.AutoHop}
+                    onToggle={() => toggleKey('AutoHop')}
+                    seasonal={seasonal}
+                  />
+                  <ToggleControl
+                    label="FastHop 快速换服"
+                    description="检测到普通物资已刷新且 0 碎片时提前换服"
+                    checked={config.FastHop}
+                    onToggle={() => toggleKey('FastHop')}
+                    seasonal={seasonal}
+                  />
+                  <ToggleControl
+                    label="跳过覆盖模式（带保底防坑）"
+                    description="仅在无碎片锁且大厅低于阈值时跳过 Trollnado 等模式"
+                    checked={config.SkipSpecialMode}
+                    onToggle={() => toggleKey('SkipSpecialMode')}
+                    seasonal={seasonal}
+                  />
+                  <ToggleControl
+                    label="Anti-AFK 防挂机"
+                    description="定期保持活动状态防止 277 空闲踢出"
+                    checked={config.AFK}
+                    onToggle={() => toggleKey('AFK')}
+                    seasonal={seasonal}
+                  />
+                  <ToggleControl
+                    label="断线重进（有碎片自动锁死）"
+                    description="检测到断线 277 自动重连，持碎片时绝不重进"
+                    checked={config.Rejoin}
+                    onToggle={() => toggleKey('Rejoin')}
+                    seasonal={seasonal}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 border-t border-white/10 pt-5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (mapKeys > 0) {
+                      setMapKeys((k) => Math.max(0, k - 1));
+                      notify('已先拿钥匙 → 已传到避难所');
+                    } else {
+                      notify(shelterAvailable ? '已传到避难所' : '未找到避难所');
+                    }
+                  }}
+                  className={`whitespace-nowrap shrink-0 rounded-lg px-4 py-2.5 text-xs font-semibold text-white transition hover:brightness-110 ${seasonal.accentBg}`}
+                >
+                  先拿钥匙 → 传送避难所
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (hopBlocked) {
+                      notify(
+                        hasFragLock
+                          ? '防坑拦截：当前有碎片或眼镜锁，禁止换服'
+                          : `防坑拦截：大厅进度 ${serverFrag}/5 达到保底，禁止换服`,
+                      );
+                    } else {
+                      triggerSimulatedSmartHop('手动安全换服');
+                    }
+                  }}
+                  className={`whitespace-nowrap shrink-0 rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-4 py-2.5 text-xs font-semibold text-white transition hover:brightness-110`}
+                >
+                  安全换服（过滤同服）
+                </button>
+              </div>
+            </div>
+          )}
+
+          {activeTab === '地图物品清单' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="text-xs text-[#94a3b8]">
+                  实时枚举当前地图探测到的交互物体与物资点
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    notify(
+                      `全图扫描完成：碎片 ${mapFragments} · 眼镜 ${mapGlasses} · 普通物资 ${mapNormalLoot}`,
+                    )
+                  }
+                  className={`flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg px-3.5 py-2 text-xs font-semibold text-white hover:brightness-110 ${seasonal.accentBg}`}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  立即全图扫描
+                </button>
+              </div>
+
+              <div className="overflow-hidden rounded-lg border border-white/10">
+                <table className="w-full text-left text-sm">
+                  <thead className={`${seasonal.subSurfaceBg} text-xs text-[#94a3b8]`}>
+                    <tr>
+                      <th className="px-4 py-2.5 font-medium">物品类别</th>
+                      <th className="px-4 py-2.5 font-medium">作用与规则</th>
+                      <th className="px-4 py-2.5 text-right font-medium">地图数量</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/10 text-xs">
+                    <tr>
+                      <td className="px-4 py-3 font-medium text-[#fca5a5]">血月碎片 (Fragment)</td>
+                      <td className="px-4 py-3 text-[#94a3b8]">触发碎片锁，凑齐 5 个解锁 Tartarus</td>
+                      <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-white">
+                        {mapFragments}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-3 font-medium text-[#7dd3fc]">神秘眼镜 (Sunglasses)</td>
+                      <td className="px-4 py-3 text-[#94a3b8]">概率召唤 Chad 并额外掉落血月碎片</td>
+                      <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-white">
+                        {mapGlasses}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-3 font-medium text-[#c4b5fd]">Idol / Cursed Idol</td>
+                      <td className="px-4 py-3 text-[#94a3b8]">自动捡普通 Idol，跳过 Cursed</td>
+                      <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-white">
+                        {mapIdols} / {mapCursedIdols}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-3 font-medium text-[#86efac]">避难所钥匙 / 门</td>
+                      <td className="px-4 py-3 text-[#94a3b8]">进避难所前自动检测钥匙并交互门</td>
+                      <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-white">
+                        {mapKeys} 把 · {shelterAvailable ? '有门' : '未发现'}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-3 font-medium text-[#e2e8f0]">普通物资点 (Loot)</td>
+                      <td className="px-4 py-3 text-[#94a3b8]">用于判断地图已刷新完毕，加快空图换服</td>
+                      <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-white">
+                        {mapNormalLoot}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {activeTab === '传送与求救' && (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
+                <div>
+                  <div className="text-sm font-medium text-white">
+                    CallForHelp（当前状态：{helpStatus}）
+                  </div>
+                  <div className="text-xs text-[#94a3b8]">
+                    自动每 4 秒调用 Assets.Signals.CallForHelp:FireServer()
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => toggleKey('AutoHelp')}
+                    className={`whitespace-nowrap shrink-0 rounded-lg border px-3.5 py-2 text-xs font-semibold ${
+                      config.AutoHelp
+                        ? `${seasonal.accentBg} border-transparent text-white`
+                        : `${seasonal.border} ${seasonal.subSurfaceBg} text-[#cbd5e1]`
+                    }`}
+                  >
+                    {config.AutoHelp ? '自动求救：开' : '自动求救：关'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHelpStatus('已手动触发 FireServer');
+                      notify('CallForHelp 已发送');
+                    }}
+                    className={`whitespace-nowrap shrink-0 rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-3.5 py-2 text-xs font-semibold text-white hover:brightness-110`}
+                  >
+                    立即求救
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-sm font-medium text-white">玩家传送列表</span>
+                  <div className="flex items-center gap-2">
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-[#94a3b8]" />
+                      <input
+                        type="text"
+                        value={playerQuery}
+                        onChange={(e) => setPlayerQuery(e.target.value)}
+                        placeholder="搜索玩家..."
+                        className={`w-40 rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} py-1.5 pr-3 pl-8 text-xs text-white outline-none placeholder:text-[#64748b]`}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPlayers((prev) => [...prev].sort((a, b) => a.localeCompare(b)));
+                        notify('玩家列表已刷新');
+                      }}
+                      className={`whitespace-nowrap shrink-0 rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-3 py-1.5 text-xs font-semibold text-white`}
+                    >
+                      刷新
+                    </button>
+                  </div>
+                </div>
+
+                {filteredPlayers.length === 0 ? (
+                  <div className="rounded-lg border border-white/10 py-6 text-center text-xs text-[#94a3b8]">
+                    没有匹配的在线玩家
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {filteredPlayers.map((pl) => (
                       <button
                         key={pl}
-                        onClick={() => notify(`已传到 ${pl}`)}
-                        className="h-[22px] w-full shrink-0 rounded-[4px] bg-[#242e2b] px-2 text-left text-[11px] text-[#dcdce6] hover:bg-[#313f3b]"
+                        type="button"
+                        onClick={() => notify(`已传送到玩家 ${pl}`)}
+                        className={`flex items-center justify-between rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-3.5 py-2.5 text-left text-xs font-medium text-white transition hover:brightness-125`}
                       >
-                        {pl}
+                        <span>{pl}</span>
+                        <span className="text-[#94a3b8]">传送</span>
                       </button>
                     ))}
                   </div>
-                  <button
-                    onClick={() => {
-                      setPlayers((prev) => [...prev].sort((a, b) => a.localeCompare(b)));
-                      notify('玩家列表已刷新');
-                    }}
-                    className="mt-0.5 h-6 w-full rounded-[6px] bg-[#2d3b36] text-[11px] font-bold text-white hover:brightness-110"
-                  >
-                    刷新玩家列表
-                  </button>
-                </div>
-              )}
+                )}
+              </div>
+            </div>
+          )}
 
-              {activeTab === '储存' && (
-                <div className="flex flex-col gap-2">
-                  <div className="text-[11px] text-[#8cc8ff]">保存 / 读取配置</div>
-                  <button
-                    onClick={handleSaveConfig}
-                    className="h-7 w-full rounded-[6px] bg-[#16a34a] text-[11px] font-bold text-white hover:brightness-110"
-                  >
-                    保存设置
-                  </button>
-                  <button
-                    onClick={handleLoadConfig}
-                    className="h-7 w-full rounded-[6px] bg-[#1e3a2f] text-[11px] font-bold text-white hover:brightness-110"
-                  >
-                    读取储存
-                  </button>
-                  <div className={`text-[11px] ${saveColorClass}`}>{saveText}</div>
-                  <div className="text-[11px] text-[#8c8c9b]">
-                    文件: {SAVE_KEY} (浏览器 localStorage)
-                  </div>
-                  <div className="text-[11px] text-[#8c8c9b]">
-                    完整 Lua 增强脚本请在顶部切换「Lua 源码」查看/复制
-                  </div>
+          {activeTab === '存档' && (
+            <div className="space-y-5">
+              <div className="border-b border-white/10 pb-4">
+                <div className="text-sm font-medium text-white">本地配置持久化</div>
+                <div className="mt-1 text-xs text-[#94a3b8]">
+                  存储路径：{SAVE_KEY}（浏览器 localStorage）· 状态：{saveStatus}
                 </div>
-              )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={handleSaveConfig}
+                  className={`whitespace-nowrap shrink-0 rounded-lg px-4 py-2 text-xs font-semibold text-white hover:brightness-110 ${seasonal.accentBg}`}
+                >
+                  保存当前配置
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLoadConfig}
+                  className={`whitespace-nowrap shrink-0 rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-4 py-2 text-xs font-semibold text-white hover:brightness-110`}
+                >
+                  读取已保存配置
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Right Simulation & Guard Parameters */}
+      <aside
+        className={`rounded-xl border ${seasonal.border} ${seasonal.surfaceBg} p-6 lg:col-span-4`}
+      >
+        <div className="border-b border-white/10 pb-3">
+          <h3 className="text-sm font-semibold text-white">防坑参数与局内模拟</h3>
+          <p className="mt-0.5 text-xs text-[#94a3b8]">
+            自由模拟地图刷新、模式切换与保底阈值
+          </p>
+        </div>
+
+        <div className="mt-4 space-y-4 text-xs">
+          <div>
+            <label className="mb-1.5 block text-[#94a3b8]">当前回合模式</label>
+            <select
+              value={roundMode}
+              onChange={(e) => setRoundMode(e.target.value as RoundMode)}
+              className={`w-full rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-3 py-2 text-xs text-white outline-none`}
+            >
+              {ROUND_MODES.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                  {(SPECIAL_NO_FRAG_MODES as readonly string[]).includes(m)
+                    ? '（覆盖物资模式）'
+                    : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setMapFragments((v) => v + 1);
+                setSawLootThisRound(true);
+                setLockNoHop(true);
+                setFoundThisRound(true);
+              }}
+              className={`rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-3 py-2 font-medium text-white hover:brightness-125`}
+            >
+              +1 血月碎片
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMapGlasses((v) => v + 1);
+                setSawLootThisRound(true);
+              }}
+              className={`rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-3 py-2 font-medium text-white hover:brightness-125`}
+            >
+              +1 神秘眼镜
+            </button>
+            <button
+              type="button"
+              onClick={() => setMapIdols((v) => v + 1)}
+              className={`rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-3 py-2 font-medium text-white hover:brightness-125`}
+            >
+              +1 Idol
+            </button>
+            <button
+              type="button"
+              onClick={() => setMapCursedIdols((v) => v + 1)}
+              className={`rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-3 py-2 font-medium text-white hover:brightness-125`}
+            >
+              +1 Cursed Idol
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMapFragments(0);
+                setMapGlasses(0);
+                setMapNormalLoot(8);
+                setSawLootThisRound(false);
+                setFoundThisRound(false);
+                setLockNoHop(false);
+                setMyFrag(0);
+                setGotGlasses(false);
+              }}
+              className={`rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-3 py-2 font-medium text-[#7dd3fc] hover:brightness-125`}
+            >
+              模拟无碎片图
+            </button>
+            <button
+              type="button"
+              onClick={handleNextRoundReset}
+              className={`rounded-lg px-3 py-2 font-semibold text-white hover:brightness-110 ${seasonal.accentBg}`}
+            >
+              下一局 (清锁)
+            </button>
+          </div>
+
+          <div className="space-y-3 border-t border-white/10 pt-3">
+            <div>
+              <div className="mb-1 flex justify-between text-[#94a3b8]">
+                <span>最短停留秒数</span>
+                <span className="font-mono tabular-nums text-white">{config.MinStaySec}s</span>
+              </div>
+              <input
+                type="range"
+                min={10}
+                max={65}
+                step={5}
+                value={config.MinStaySec}
+                onChange={(e) =>
+                  setConfig((prev) => ({
+                    ...prev,
+                    MinStaySec: Number(e.target.value),
+                  }))
+                }
+                className="w-full"
+              />
+            </div>
+
+            <div>
+              <div className="mb-1 flex justify-between text-[#94a3b8]">
+                <span>大厅 Tartarus 进度</span>
+                <span className="font-mono tabular-nums text-white">
+                  {serverFrag}/{NEED_FRAG}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={5}
+                value={serverFrag}
+                onChange={(e) => setServerFrag(Number(e.target.value))}
+                className="w-full"
+              />
+            </div>
+
+            <div>
+              <div className="mb-1 flex justify-between text-[#94a3b8]">
+                <span>大厅保底不跳服阈值</span>
+                <span className={`font-mono font-semibold tabular-nums ${seasonal.highlightText}`}>
+                  {config.LobbyProtectAt}/5
+                </span>
+              </div>
+              <input
+                type="range"
+                min={1}
+                max={5}
+                value={config.LobbyProtectAt}
+                onChange={(e) =>
+                  setConfig((prev) => ({
+                    ...prev,
+                    LobbyProtectAt: Number(e.target.value),
+                  }))
+                }
+                className="w-full"
+              />
             </div>
           </div>
-        )}
-      </div>
 
-      {/* Map, Fast-Hop & Guard Simulator */}
-      <div
-        className={`w-full max-w-sm space-y-3 rounded-xl border p-4 ${
-          isXmas
-            ? 'border-[#d97706]/35 bg-[#121817]'
-            : 'border-white/10 bg-[#16161c]'
-        }`}
-      >
-        <div className="flex items-center justify-between">
-          <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#f0f0f5]">
-            {isXmas && <Snowflake className="h-4 w-4 text-[#93c5fd]" />}
-            Tartarus 与快速换服防坑模拟
-          </h3>
-          <span className="text-[11px] text-[#a0a0af]">已换服 {hopCount} 次</span>
-        </div>
-
-        {/* Round Mode */}
-        <div>
-          <label className="mb-1 block text-xs text-[#a0a0af]">
-            当前回合模式
+          <label className="flex cursor-pointer items-center justify-between border-t border-white/10 pt-3">
+            <span className="text-[#e2e8f0]">地图存在避难所门</span>
+            <input
+              type="checkbox"
+              checked={shelterAvailable}
+              onChange={(e) => setShelterAvailable(e.target.checked)}
+              className="h-4 w-4"
+            />
           </label>
-          <select
-            value={roundMode}
-            onChange={(e) => setRoundMode(e.target.value as RoundMode)}
-            className="w-full rounded-lg border border-white/10 bg-[#1c2321] px-2.5 py-2 text-xs text-[#f0f0f5] outline-none"
-          >
-            {ROUND_MODES.map((m) => (
-              <option key={m} value={m}>
-                {m}
-                {(SPECIAL_NO_FRAG_MODES as readonly string[]).includes(m)
-                  ? '（覆盖物资模式）'
-                  : m === 'Krampus' || m === 'Blizzard'
-                  ? '（12月冬季活动）'
-                  : ''}
-              </option>
-            ))}
-          </select>
         </div>
-
-        {/* Spawn loot test controls */}
-        <div className="grid grid-cols-2 gap-2 text-xs">
-          <button
-            onClick={() => {
-              setMapFragments((v) => v + 1);
-              setSawLootThisRound(true);
-              setLockNoHop(true);
-              setFoundThisRound(true);
-            }}
-            className="rounded-lg bg-[#282834] px-3 py-2 font-medium text-[#dcdce6] hover:bg-[#343446]"
-          >
-            +1 血月碎片
-          </button>
-          <button
-            onClick={() => {
-              setMapGlasses((v) => v + 1);
-              setSawLootThisRound(true);
-            }}
-            className="rounded-lg bg-[#282834] px-3 py-2 font-medium text-[#dcdce6] hover:bg-[#343446]"
-          >
-            +1 神秘眼镜
-          </button>
-          <button
-            onClick={() => setMapIdols((v) => v + 1)}
-            className="rounded-lg bg-[#282834] px-3 py-2 font-medium text-[#dcdce6] hover:bg-[#343446]"
-          >
-            +1 Idol
-          </button>
-          <button
-            onClick={() => setMapCursedIdols((v) => v + 1)}
-            className="rounded-lg bg-[#282834] px-3 py-2 font-medium text-[#dcdce6] hover:bg-[#343446]"
-          >
-            +1 Cursed Idol
-          </button>
-          <button
-            onClick={() => {
-              setMapFragments(0);
-              setMapGlasses(0);
-              setMapNormalLoot(8);
-              setSawLootThisRound(false);
-              setFoundThisRound(false);
-              setLockNoHop(false);
-              setMyFrag(0);
-              setGotGlasses(false);
-            }}
-            className="rounded-lg bg-[#1d2b3a] px-3 py-2 font-medium text-[#93c5fd] hover:brightness-110"
-          >
-            模拟无碎片新图
-          </button>
-          <button
-            onClick={handleNextRoundReset}
-            className={`rounded-lg px-3 py-2 font-medium text-white hover:brightness-110 ${
-              isXmas ? 'bg-[#15803d]' : 'bg-[#2d2d3a]'
-            }`}
-          >
-            进入下一局(清锁)
-          </button>
-        </div>
-
-        {/* Fast Hop Timing */}
-        <div>
-          <label className="mb-1 flex justify-between text-xs text-[#a0a0af]">
-            <span className="flex items-center gap-1">
-              <Zap className="h-3.5 w-3.5 text-[#38bdf8]" />
-              空图最短停留秒数 (原版 65s 太慢)
-            </span>
-            <span className="font-bold text-[#7dd3fc]">{config.MinStaySec}s</span>
-          </label>
-          <input
-            type="range"
-            min={10}
-            max={65}
-            step={5}
-            value={config.MinStaySec}
-            onChange={(e) =>
-              setConfig((prev) => ({
-                ...prev,
-                MinStaySec: Number(e.target.value),
-              }))
-            }
-            className="w-full accent-[#38bdf8]"
-          />
-        </div>
-
-        {/* Lobby Forecast Slider */}
-        <div>
-          <label className="mb-1 flex justify-between text-xs text-[#a0a0af]">
-            <span>大厅 TartarusForecast 进度</span>
-            <span>
-              {serverFrag}/{NEED_FRAG}
-            </span>
-          </label>
-          <input
-            type="range"
-            min={0}
-            max={5}
-            value={serverFrag}
-            onChange={(e) => setServerFrag(Number(e.target.value))}
-            className="w-full accent-[#16a34a]"
-          />
-        </div>
-
-        {/* Lobby Protection Threshold */}
-        <div>
-          <label className="mb-1 flex justify-between text-xs text-[#a0a0af]">
-            <span className="flex items-center gap-1">
-              <ShieldCheck className="h-3.5 w-3.5 text-[#fbbf24]" />
-              大厅保底阈值（≥ N 碎片时不跳服）
-            </span>
-            <span className="font-bold text-[#fbbf24]">{config.LobbyProtectAt}/5</span>
-          </label>
-          <input
-            type="range"
-            min={1}
-            max={5}
-            value={config.LobbyProtectAt}
-            onChange={(e) =>
-              setConfig((prev) => ({
-                ...prev,
-                LobbyProtectAt: Number(e.target.value),
-              }))
-            }
-            className="w-full accent-[#fbbf24]"
-          />
-        </div>
-
-        <label className="flex cursor-pointer items-center justify-between rounded-lg bg-[#1c2321] px-3 py-2 text-xs">
-          <span className="text-[#dcdce6]">地图存在避难所门 (Shelter)</span>
-          <input
-            type="checkbox"
-            checked={shelterAvailable}
-            onChange={(e) => setShelterAvailable(e.target.checked)}
-            className="accent-[#16a34a]"
-          />
-        </label>
-      </div>
+      </aside>
     </div>
   );
 };

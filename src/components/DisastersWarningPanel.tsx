@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Snowflake } from 'lucide-react';
-import { UiTheme } from '../types';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Search, Volume2, VolumeX } from 'lucide-react';
+import { SeasonalTheme } from '../utils/seasonalTheme';
 
 const DISASTER_LIST: Array<[string, string]> = [
   ['Meteors', 'Meteors'],
@@ -68,15 +68,46 @@ const WORLD_DISASTER_PRESETS = [
 
 interface Props {
   onNotify: (title: string, text: string) => void;
-  theme: UiTheme;
+  seasonal: SeasonalTheme;
 }
 
 type TabName = 'Farm' | 'Extra' | 'Tool' | 'Save' | 'Music';
 
-export const DisastersWarningPanel: React.FC<Props> = ({ onNotify, theme }) => {
+const ToggleControl: React.FC<{
+  label: string;
+  description?: string;
+  checked: boolean;
+  onToggle: () => void;
+  seasonal: SeasonalTheme;
+}> = ({ label, description, checked, onToggle, seasonal }) => (
+  <div className="flex items-center justify-between gap-4 py-2.5">
+    <div className="min-w-0">
+      <div className="text-sm font-medium text-[#eceff4]">{label}</div>
+      {description && (
+        <div className="truncate text-xs text-[#94a3b8]">{description}</div>
+      )}
+    </div>
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={onToggle}
+      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 ${seasonal.accentRing} ${
+        checked ? seasonal.switchOnBg : 'bg-white/15'
+      }`}
+    >
+      <span
+        className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${
+          checked ? 'translate-x-5' : 'translate-x-0.5'
+        }`}
+      />
+    </button>
+  </div>
+);
+
+export const DisastersWarningPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
   const [activeTab, setActiveTab] = useState<TabName>('Farm');
-  const [isMinimized, setIsMinimized] = useState(false);
-  const [isClosed, setIsClosed] = useState(false);
+  const [disasterQuery, setDisasterQuery] = useState('');
 
   // Script settings mirroring DISASTERS WARNING
   const [autoFarm, setAutoFarm] = useState(false);
@@ -96,13 +127,11 @@ export const DisastersWarningPanel: React.FC<Props> = ({ onNotify, theme }) => {
 
   const [pointsText, setPointsText] = useState('10000');
   const [pointsAmount, setPointsAmount] = useState(10000);
-  const [queueBtnState, setQueueBtnState] = useState<Record<string, 'idle' | 'on'>>({});
+  const [lastQueued, setLastQueued] = useState<string | null>(null);
 
   const [savedPos, setSavedPos] = useState<{ x: number; y: number; z: number } | null>(null);
   const [musicMuted, setMusicMuted] = useState(false);
   const [musicVolume, setMusicVolume] = useState(0.5);
-
-  const [flashBtn, setFlashBtn] = useState<string | null>(null);
 
   // Simulated Roblox Workspace.Values & Map state
   const [currentDisaster, setCurrentDisaster] = useState('Dust Bowl');
@@ -112,7 +141,7 @@ export const DisastersWarningPanel: React.FC<Props> = ({ onNotify, theme }) => {
   const [shelterFound, setShelterFound] = useState(true);
   const [vip31Mode, setVip31Mode] = useState(true);
 
-  const notify = (msg: string) => onNotify('灾难警告 VIP', msg);
+  const notify = (msg: string) => onNotify('灾难警告 · VIP', msg);
 
   const isDustBowl = (name: string) => {
     const low = name.toLowerCase();
@@ -126,13 +155,6 @@ export const DisastersWarningPanel: React.FC<Props> = ({ onNotify, theme }) => {
 
   const theEndActive = currentDisaster.toLowerCase().includes('the end');
 
-  const triggerFlash = (id: string) => {
-    setFlashBtn(id);
-    window.setTimeout(() => {
-      setFlashBtn((prev) => (prev === id ? null : prev));
-    }, 800);
-  };
-
   const goToShelterDoorOnly = () => {
     if (shelterFound) {
       notify('已到避难所门');
@@ -144,7 +166,7 @@ export const DisastersWarningPanel: React.FC<Props> = ({ onNotify, theme }) => {
 
   const keyAndEnterShelter = () => {
     if (isDustBowl(currentDisaster)) {
-      notify('沙尘暴！寻找 Flares...');
+      notify('沙尘暴分支：寻找 Flares...');
       if (flaresFound) {
         notify('已到 Flares');
       } else {
@@ -158,13 +180,12 @@ export const DisastersWarningPanel: React.FC<Props> = ({ onNotify, theme }) => {
     if (onBlueMoonMall) {
       notify('2. Blue Moon Mall → 找卡...');
     } else {
-      notify('2. 非商场，跳过找卡');
+      notify('2. 非商场地图，跳过找卡');
     }
     notify('3. 到门并开门...');
     goToShelterDoorOnly();
   };
 
-  // Refs for interval callbacks so we don't restart timers unnecessarily
   const stateRef = useRef({
     autoFarm,
     dangerAuto,
@@ -188,17 +209,15 @@ export const DisastersWarningPanel: React.FC<Props> = ({ onNotify, theme }) => {
     notify,
   };
 
-  // Auto Farm loop (10s)
   useEffect(() => {
     if (!autoFarm) return;
     const id = window.setInterval(() => {
-      stateRef.current.notify('★ Auto Farm 周期触发');
+      stateRef.current.notify('Auto Farm 周期触发');
       stateRef.current.keyAndEnterShelter();
     }, 10000);
     return () => window.clearInterval(id);
   }, [autoFarm]);
 
-  // Danger Auto loop (12s)
   useEffect(() => {
     if (!dangerAuto) return;
     const check = () => {
@@ -212,7 +231,6 @@ export const DisastersWarningPanel: React.FC<Props> = ({ onNotify, theme }) => {
     return () => window.clearInterval(id);
   }, [dangerAuto]);
 
-  // Auto Card loop (3s when on Blue Moon Mall)
   useEffect(() => {
     if (!autoCard) return;
     const id = window.setInterval(() => {
@@ -223,20 +241,19 @@ export const DisastersWarningPanel: React.FC<Props> = ({ onNotify, theme }) => {
     return () => window.clearInterval(id);
   }, [autoCard]);
 
-  // Rejoin until danger countdown (30s)
   useEffect(() => {
     if (!rejoinUntilDanger) return;
     if (dangerAlert) {
       setRejoinUntilDanger(false);
       setRejoinSecondsLeft(0);
-      notify('Danger Alert 已开，停止重进');
+      notify('Danger Alert 已启动，停止重进');
       return;
     }
 
     const id = window.setInterval(() => {
       setRejoinSecondsLeft((prev) => {
         if (prev <= 1) {
-          stateRef.current.notify('倒數结束，模拟重进 PlaceId: 7479931846...');
+          stateRef.current.notify('倒数结束，执行重进 PlaceId: 7479931846');
           return 30;
         }
         return prev - 1;
@@ -248,7 +265,7 @@ export const DisastersWarningPanel: React.FC<Props> = ({ onNotify, theme }) => {
   const handleToggleRejoin = () => {
     if (!rejoinUntilDanger) {
       if (dangerAlert) {
-        notify('Danger Alert 已经是开的');
+        notify('Danger Alert 已经是开启状态');
         return;
       }
       setRejoinUntilDanger(true);
@@ -257,293 +274,264 @@ export const DisastersWarningPanel: React.FC<Props> = ({ onNotify, theme }) => {
     } else {
       setRejoinUntilDanger(false);
       setRejoinSecondsLeft(0);
-      notify('已停止重进');
+      notify('已停止重进倒数');
     }
   };
 
   const handleQueueDisaster = (displayName: string) => {
-    setQueueBtnState((prev) => ({ ...prev, [displayName]: vip31Mode ? 'on' : 'idle' }));
+    setLastQueued(displayName);
     notify(vip31Mode ? `已排队: ${displayName}` : '排队失败（需 3.1 / VIP服）');
     window.setTimeout(() => {
-      setQueueBtnState((prev) => ({ ...prev, [displayName]: 'idle' }));
+      setLastQueued((prev) => (prev === displayName ? null : prev));
     }, 800);
   };
 
-  let statusText = `Status: ${autoFarm ? '★ Auto Farm ON' : 'Ready'}`;
+  const filteredDisasters = useMemo(() => {
+    const q = disasterQuery.trim().toLowerCase();
+    if (!q) return DISASTER_LIST;
+    return DISASTER_LIST.filter(([name]) => name.toLowerCase().includes(q));
+  }, [disasterQuery]);
+
+  let statusLabel = autoFarm ? 'Auto Farm 运行中' : '就绪';
   if (rejoinUntilDanger) {
-    statusText = `Status: 危险警报未开，${rejoinSecondsLeft} 秒后重进`;
+    statusLabel = `重进倒数 ${rejoinSecondsLeft}s`;
   }
-
-  if (isClosed) {
-    return (
-      <div className="flex flex-col items-center justify-center rounded-xl border border-[#324678]/50 bg-[#10121a] p-8 text-center">
-        <p className="mb-3 text-sm text-[#96a0b4]">DisasterWarning_VIP 面板已关闭</p>
-        <button
-          onClick={() => setIsClosed(false)}
-          className="rounded-lg bg-[#3778dc] px-4 py-2 text-xs font-bold text-[#ebf0fa] transition hover:brightness-110"
-        >
-          重新加载 灾难警告 · VIP
-        </button>
-      </div>
-    );
-  }
-
-  const isXmas = theme === 'christmas';
 
   return (
-    <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
-      {/* Main Roblox ScreenGui Replica */}
-      <div
-        className={`overflow-hidden rounded-[14px] border shadow-2xl transition-all duration-150 select-none ${
-          isMinimized ? 'h-[42px] w-[210px]' : 'h-[540px] w-[420px]'
-        } ${
-          isXmas
-            ? 'border-[#d97706]/50 bg-[#101614]'
-            : 'border-[#324678]/60 bg-[#10121a]'
-        }`}
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
+      {/* Main Refurbished Console */}
+      <section
+        className={`rounded-xl border ${seasonal.border} ${seasonal.surfaceBg} p-6 lg:col-span-8`}
       >
-        {/* TitleBar */}
-        <div
-          className={`flex h-[42px] items-center justify-between px-4 ${
-            isXmas
-              ? 'border-b border-[#d97706]/30 bg-gradient-to-r from-[#7f1d1d] via-[#1b3a2b] to-[#16221e]'
-              : 'bg-[#161a26]'
-          }`}
-        >
-          <span className="flex items-center gap-1.5 text-[15px] font-bold text-[#ebf0fa]">
-            {isXmas && <Snowflake className="h-4 w-4 text-[#93c5fd]" />}
-            {isMinimized ? '灾难警告 VIP' : '灾难警告  ·  VIP'}
-          </span>
-          <div className="flex items-center gap-1.5">
-            <button
-              onClick={() => setIsMinimized((v) => !v)}
-              className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#283246] text-base font-bold text-[#ebf0fa] hover:brightness-110"
-              title="最小化"
-            >
-              {isMinimized ? '+' : '–'}
-            </button>
-            <button
-              onClick={() => {
-                setAutoFarm(false);
-                setDangerAuto(false);
-                setRejoinUntilDanger(false);
-                setGodMode(false);
-                setIsClosed(true);
-              }}
-              className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#be3737] text-sm font-bold text-[#ebf0fa] hover:brightness-110"
-              title="关闭"
-            >
-              ×
-            </button>
+        {/* Console Header */}
+        <div className="flex flex-wrap items-baseline justify-between gap-4 border-b border-white/10 pb-4">
+          <div>
+            <h2 className="text-lg font-semibold text-white">灾难警告 · VIP</h2>
+            <p className="mt-0.5 text-xs text-[#94a3b8]">
+              PlaceId 7479931846 · {seasonal.dateLabel} · {seasonal.festivalName}
+            </p>
+          </div>
+
+          {/* Segmented Tab Controls */}
+          <div
+            className={`flex flex-wrap items-center gap-1 rounded-lg p-1 ${seasonal.subSurfaceBg}`}
+          >
+            {(['Farm', 'Extra', 'Tool', 'Save', 'Music'] as TabName[]).map((tab) => {
+              const active = activeTab === tab;
+              return (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setActiveTab(tab)}
+                  className={`whitespace-nowrap shrink-0 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                    active
+                      ? `${seasonal.accentBg} text-white`
+                      : 'text-[#94a3b8] hover:text-white'
+                  }`}
+                >
+                  {tab}
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        {/* Body */}
-        {!isMinimized && (
-          <div className="flex h-[498px]">
-            {/* Sidebar */}
-            <div className="flex w-[108px] shrink-0 flex-col gap-1.5 bg-[#0c0e16] p-1.5 pt-2.5">
-              {(['Farm', 'Extra', 'Tool', 'Save', 'Music'] as TabName[]).map((tab) => {
-                const active = activeTab === tab;
-                return (
-                  <button
-                    key={tab}
-                    onClick={() => setActiveTab(tab)}
-                    className={`h-9 w-full rounded-lg px-2.5 text-left text-xs font-bold transition ${
-                      active
-                        ? isXmas
-                          ? 'bg-[#b91c1c] text-[#ebf0fa]'
-                          : 'bg-[#3778dc] text-[#ebf0fa]'
-                        : 'bg-[#0c0e16] text-[#96a0b4] hover:bg-[#161a26]'
-                    }`}
-                  >
-                    {tab}
-                  </button>
-                );
-              })}
+        {/* Live Telemetry Summary Strip (Clean Typographic Grid, No Nested Boxes) */}
+        <div className="grid grid-cols-2 gap-4 border-b border-white/10 py-4 sm:grid-cols-4">
+          <div>
+            <div className="text-xs text-[#94a3b8]">运行状态</div>
+            <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-white">
+              {statusLabel}
             </div>
+          </div>
+          <div>
+            <div className="text-xs text-[#94a3b8]">当前灾难</div>
+            <div className="mt-1 text-sm font-semibold text-white">
+              {currentDisaster}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-[#94a3b8]">Danger Alert</div>
+            <div
+              className={`mt-1 text-sm font-semibold ${
+                dangerAlert ? 'text-[#f87171]' : 'text-[#cbd5e1]'
+              }`}
+            >
+              {dangerAlert ? '已启动 ⚠' : '未开启'}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-[#94a3b8]">当前地图</div>
+            <div
+              className={`mt-1 text-sm font-semibold ${
+                onBlueMoonMall ? 'text-[#4ade80]' : 'text-[#cbd5e1]'
+              }`}
+            >
+              {onBlueMoonMall ? 'Blue Moon Mall' : '非商场'}
+            </div>
+          </div>
+        </div>
 
-            {/* Content ScrollingFrame */}
-            <div className="flex-1 overflow-y-auto bg-[#121620] p-3.5">
-              {activeTab === 'Farm' && (
-                <div className="flex flex-col gap-2">
-                  <div className="flex min-h-[28px] items-center rounded-lg bg-[#1a1e2c] px-2.5 py-1 text-[13px] font-bold text-[#ebf0fa]">
-                    {statusText}
-                  </div>
-                  <div className="text-xs text-[#ebf0fa]">当前灾难: {currentDisaster}</div>
-                  <div
-                    className={`text-xs ${
-                      dangerAlert ? 'text-[#ff6450]' : 'text-[#96a0b4]'
-                    }`}
-                  >
-                    Danger Alert: {dangerAlert ? '已启动 ⚠' : '未开启'}
-                  </div>
-                  <div
-                    className={`text-xs ${
-                      onBlueMoonMall ? 'text-[#32b46e]' : 'text-[#96a0b4]'
-                    }`}
-                  >
-                    地图: {onBlueMoonMall ? 'Blue Moon Mall ✓' : '非商场'}
-                  </div>
-
-                  <div className="mt-2 text-xs font-bold text-[#96a0b4]">自动</div>
-                  <button
-                    onClick={() => {
-                      const next = !autoFarm;
-                      setAutoFarm(next);
-                      if (next) {
-                        notify('★ Auto Farm 启动');
-                        keyAndEnterShelter();
-                      }
-                    }}
-                    className={`h-[34px] w-full rounded-lg text-[13px] font-bold text-[#ebf0fa] transition ${
-                      autoFarm ? 'bg-[#5a32b4]' : 'bg-[#262c3e]'
-                    }`}
-                  >
-                    {autoFarm ? '★ Auto Farm ON' : '★ Auto Farm'}
-                  </button>
-
-                  <button
-                    onClick={() => setDangerAuto((v) => !v)}
-                    className={`h-[34px] w-full rounded-lg text-[13px] font-bold text-[#ebf0fa] transition ${
-                      dangerAuto ? 'bg-[#3778dc]' : 'bg-[#262c3e]'
-                    }`}
-                  >
-                    {dangerAuto ? '危险时自动进所 ON' : '危险时自动进所'}
-                  </button>
-
-                  <button
-                    onClick={handleToggleRejoin}
-                    className={`h-[34px] w-full rounded-lg text-[13px] font-bold text-[#ebf0fa] transition ${
-                      rejoinUntilDanger ? 'bg-[#3778dc]' : 'bg-[#262c3e]'
-                    }`}
-                  >
-                    {rejoinUntilDanger
-                      ? `重进倒數 ${rejoinSecondsLeft} 秒（再点停止）`
-                      : '重进直到危险警报 ON'}
-                  </button>
-
-                  <div className="mt-2 text-xs font-bold text-[#96a0b4]">手动</div>
-                  <button
-                    onClick={() => {
-                      triggerFlash('getKey');
+        {/* Active Tab Content */}
+        <div className="pt-5">
+          {activeTab === 'Farm' && (
+            <div className="space-y-6">
+              <div className="divide-y divide-white/10">
+                <ToggleControl
+                  label="Auto Farm（10秒周期自动进所）"
+                  description="自动拿钥匙，商场检测找卡，沙尘暴优先找 Flares"
+                  checked={autoFarm}
+                  onToggle={() => {
+                    const next = !autoFarm;
+                    setAutoFarm(next);
+                    if (next) {
+                      notify('Auto Farm 已启动');
                       keyAndEnterShelter();
-                    }}
-                    className={`h-[34px] w-full rounded-lg text-[13px] font-bold text-[#ebf0fa] transition ${
-                      flashBtn === 'getKey' ? 'bg-[#141419]' : 'bg-[#262c3e]'
-                    }`}
-                  >
-                    拿钥匙 → 开门（只到门）
-                  </button>
-                  <button
-                    onClick={() => setAutoCard((v) => !v)}
-                    className={`h-[34px] w-full rounded-lg text-[13px] font-bold text-[#ebf0fa] transition ${
-                      autoCard ? 'bg-[#3778dc]' : 'bg-[#262c3e]'
-                    }`}
-                  >
-                    {autoCard ? '自动捡卡 ON' : '自动捡卡（仅商场）'}
-                  </button>
+                    }
+                  }}
+                  seasonal={seasonal}
+                />
+                <ToggleControl
+                  label="危险时自动进所"
+                  description="监测到 DangerAlert / The End / 高危灾难时自动前往避难所门"
+                  checked={dangerAuto}
+                  onToggle={() => setDangerAuto((v) => !v)}
+                  seasonal={seasonal}
+                />
+                <ToggleControl
+                  label="自动捡卡（仅 Blue Moon Mall）"
+                  description="每隔 3 秒检测商场卡店与卡牌触发"
+                  checked={autoCard}
+                  onToggle={() => setAutoCard((v) => !v)}
+                  seasonal={seasonal}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 border-t border-white/10 pt-5">
+                <button
+                  type="button"
+                  onClick={keyAndEnterShelter}
+                  className={`whitespace-nowrap shrink-0 rounded-lg px-4 py-2.5 text-xs font-semibold text-white transition hover:brightness-110 ${seasonal.accentBg}`}
+                >
+                  拿钥匙 → 开门（只到门）
+                </button>
+                <button
+                  type="button"
+                  onClick={handleToggleRejoin}
+                  className={`whitespace-nowrap shrink-0 rounded-lg border px-4 py-2.5 text-xs font-semibold tabular-nums transition ${
+                    rejoinUntilDanger
+                      ? 'border-[#ef4444]/60 bg-[#7f1d1d]/60 text-white'
+                      : `${seasonal.border} ${seasonal.subSurfaceBg} text-[#e2e8f0] hover:brightness-110`
+                  }`}
+                >
+                  {rejoinUntilDanger
+                    ? `停止重进倒数 (${rejoinSecondsLeft}s)`
+                    : '重进直到危险警报开启 (30s)'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'Extra' && (
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 gap-x-8 divide-y divide-white/10 sm:grid-cols-2 sm:divide-y-0">
+                <div className="divide-y divide-white/10">
+                  <ToggleControl
+                    label="Anti-AFK"
+                    description="每 45 秒自动跳跃防止挂机掉线"
+                    checked={antiAfk}
+                    onToggle={() => setAntiAfk((v) => !v)}
+                    seasonal={seasonal}
+                  />
+                  <ToggleControl
+                    label="God / 锁血"
+                    description="Heartbeat 实时保持生命值满血"
+                    checked={godMode}
+                    onToggle={() => setGodMode((v) => !v)}
+                    seasonal={seasonal}
+                  />
+                  <ToggleControl
+                    label="Jump 增强"
+                    description="启用自定义跳跃高度/力度"
+                    checked={jumpOn}
+                    onToggle={() => setJumpOn((v) => !v)}
+                    seasonal={seasonal}
+                  />
                 </div>
-              )}
+                <div className="divide-y divide-white/10">
+                  <ToggleControl
+                    label="宝箱 ESP"
+                    description="高亮显示 Chest / Crate / 宝箱"
+                    checked={chestEsp}
+                    onToggle={() => setChestEsp((v) => !v)}
+                    seasonal={seasonal}
+                  />
+                  <ToggleControl
+                    label="卡牌 ESP"
+                    description="高亮显示 Wild Card / Cursed Card"
+                    checked={cardEsp}
+                    onToggle={() => setCardEsp((v) => !v)}
+                    seasonal={seasonal}
+                  />
+                  <ToggleControl
+                    label="WalkSpeed 自定义速度"
+                    description="覆盖默认移动速度 (16–80)"
+                    checked={spdOn}
+                    onToggle={() => setSpdOn((v) => !v)}
+                    seasonal={seasonal}
+                  />
+                </div>
+              </div>
 
-              {activeTab === 'Extra' && (
-                <div className="flex flex-col gap-2">
-                  <div className="text-xs font-bold text-[#96a0b4]">基础</div>
-                  <button
-                    onClick={() => setAntiAfk((v) => !v)}
-                    className={`h-[34px] w-full rounded-lg text-[13px] font-bold text-[#ebf0fa] ${
-                      antiAfk ? 'bg-[#3778dc]' : 'bg-[#262c3e]'
-                    }`}
-                  >
-                    Anti-AFK
-                  </button>
-                  <button
-                    onClick={() => setGodMode((v) => !v)}
-                    className={`h-[34px] w-full rounded-lg text-[13px] font-bold text-[#ebf0fa] ${
-                      godMode ? 'bg-[#3778dc]' : 'bg-[#262c3e]'
-                    }`}
-                  >
-                    God / 锁血
-                  </button>
-                  <button
-                    onClick={() => setChestEsp((v) => !v)}
-                    className={`h-[34px] w-full rounded-lg text-[13px] font-bold text-[#ebf0fa] ${
-                      chestEsp ? 'bg-[#3778dc]' : 'bg-[#262c3e]'
-                    }`}
-                  >
-                    宝箱 ESP
-                  </button>
-                  <button
-                    onClick={() => setCardEsp((v) => !v)}
-                    className={`h-[34px] w-full rounded-lg text-[13px] font-bold text-[#ebf0fa] ${
-                      cardEsp ? 'bg-[#3778dc]' : 'bg-[#262c3e]'
-                    }`}
-                  >
-                    卡牌 ESP
-                  </button>
-
-                  <div className="mt-2 text-xs font-bold text-[#96a0b4]">移动</div>
-                  <button
-                    onClick={() => setSpdOn((v) => !v)}
-                    className={`h-[34px] w-full rounded-lg text-[13px] font-bold text-[#ebf0fa] ${
-                      spdOn ? 'bg-[#3778dc]' : 'bg-[#262c3e]'
-                    }`}
-                  >
-                    WalkSpeed
-                  </button>
-                  <div className="text-xs text-[#96a0b4]">Speed: {spd}</div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <button
-                      onClick={() => setSpd((v) => Math.max(16, v - 4))}
-                      className="h-[30px] rounded-lg bg-[#262c3e] text-[13px] font-bold text-[#ebf0fa] hover:brightness-110"
-                    >
-                      -4
-                    </button>
-                    <button
-                      onClick={() => setSpd((v) => Math.min(80, v + 4))}
-                      className="h-[30px] rounded-lg bg-[#262c3e] text-[13px] font-bold text-[#ebf0fa] hover:brightness-110"
-                    >
-                      +4
-                    </button>
+              <div className="flex flex-wrap items-center justify-between gap-4 border-t border-white/10 pt-4">
+                <div>
+                  <div className="text-sm font-medium text-white">移动速度调节</div>
+                  <div className="font-mono text-xs tabular-nums text-[#94a3b8]">
+                    当前速度: {spd}
                   </div>
+                </div>
+                <div className="flex items-center gap-2">
                   <button
-                    onClick={() => setJumpOn((v) => !v)}
-                    className={`mt-1 h-[34px] w-full rounded-lg text-[13px] font-bold text-[#ebf0fa] ${
-                      jumpOn ? 'bg-[#3778dc]' : 'bg-[#262c3e]'
-                    }`}
+                    type="button"
+                    onClick={() => setSpd((v) => Math.max(16, v - 4))}
+                    className={`rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-4 py-2 font-mono text-xs font-semibold text-white hover:brightness-110`}
                   >
-                    Jump
+                    -4
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSpd((v) => Math.min(80, v + 4))}
+                    className={`rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-4 py-2 font-mono text-xs font-semibold text-white hover:brightness-110`}
+                  >
+                    +4
                   </button>
                 </div>
-              )}
+              </div>
+            </div>
+          )}
 
-              {activeTab === 'Tool' && (
-                <div className="flex flex-col gap-2">
-                  <div className="text-xs font-bold text-[#96a0b4]">Remote</div>
+          {activeTab === 'Tool' && (
+            <div className="space-y-6">
+              {/* Remote & Points Row */}
+              <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-5">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
-                    onClick={() => {
-                      triggerFlash('keyOnly');
-                      notify('已拿钥匙');
-                    }}
-                    className={`h-[34px] w-full rounded-lg text-[13px] font-bold text-[#ebf0fa] ${
-                      flashBtn === 'keyOnly' ? 'bg-[#141419]' : 'bg-[#262c3e]'
-                    }`}
+                    type="button"
+                    onClick={() => notify('已拿钥匙')}
+                    className={`whitespace-nowrap shrink-0 rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-4 py-2 text-xs font-semibold text-white hover:brightness-110`}
                   >
                     只拿钥匙
                   </button>
                   <button
-                    onClick={() => {
-                      triggerFlash('firstAid');
-                      notify('已拿急救包');
-                    }}
-                    className={`h-[34px] w-full rounded-lg text-[13px] font-bold text-[#ebf0fa] ${
-                      flashBtn === 'firstAid' ? 'bg-[#141419]' : 'bg-[#262c3e]'
-                    }`}
+                    type="button"
+                    onClick={() => notify('已拿急救包')}
+                    className={`whitespace-nowrap shrink-0 rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-4 py-2 text-xs font-semibold text-white hover:brightness-110`}
                   >
                     拿急救包
                   </button>
+                </div>
 
-                  <div className="mt-2 text-xs font-bold text-[#96a0b4]">积分</div>
+                <div className="flex items-center gap-2">
                   <input
                     type="number"
                     value={pointsText}
@@ -558,171 +546,210 @@ export const DisastersWarningPanel: React.FC<Props> = ({ onNotify, theme }) => {
                         setPointsText(String(pointsAmount));
                       }
                     }}
-                    placeholder="输入积分数量"
-                    className="h-8 w-full rounded-lg bg-[#1a1e2c] px-2.5 text-sm text-[#ebf0fa] outline-none placeholder:text-[#96a0b4]"
+                    aria-label="积分数量"
+                    className={`w-28 rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-3 py-2 font-mono text-xs tabular-nums text-white outline-none`}
                   />
                   <button
+                    type="button"
                     onClick={() => {
-                      triggerFlash('points');
                       const amt = Math.floor(Number(pointsText) || pointsAmount || 10000);
                       notify(`已加积分 +${amt}`);
                     }}
-                    className={`h-[34px] w-full rounded-lg text-[13px] font-bold text-[#ebf0fa] ${
-                      flashBtn === 'points' ? 'bg-[#141419]' : 'bg-[#262c3e]'
-                    }`}
+                    className={`whitespace-nowrap shrink-0 rounded-lg px-4 py-2 text-xs font-semibold text-white hover:brightness-110 ${seasonal.accentBg}`}
                   >
                     加积分
                   </button>
+                </div>
+              </div>
 
-                  <div className="mt-2 text-xs font-bold text-[#96a0b4]">
-                    排队灾难（仅VIP / 3.1才有用）
+              {/* Searchable 4-Column Disaster Grid */}
+              <div>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-semibold text-white">
+                      排队灾难（仅 VIP / 3.1 服务器有效）
+                    </h3>
+                    <p className="text-xs text-[#94a3b8]">
+                      共 {DISASTER_LIST.length} 种预设灾难，点击即可触发排队
+                    </p>
                   </div>
-                  <div className="text-xs font-bold text-[#ffa050]">⚠ 排队功能仅 3.1 有效</div>
-                  <div className="flex flex-col gap-1">
-                    {DISASTER_LIST.map(([displayName]) => {
-                      const st = queueBtnState[displayName] || 'idle';
-                      return (
-                        <button
-                          key={displayName}
-                          onClick={() => handleQueueDisaster(displayName)}
-                          className={`h-7 w-full rounded-md text-xs text-[#ebf0fa] transition ${
-                            st === 'on'
-                              ? vip31Mode
-                                ? 'bg-[#3778dc]'
-                                : 'bg-[#be3737]'
-                              : 'bg-[#262c3e] hover:brightness-110'
-                          }`}
-                        >
-                          {displayName}
-                        </button>
-                      );
-                    })}
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute top-2.5 left-2.5 h-3.5 w-3.5 text-[#94a3b8]" />
+                    <input
+                      type="text"
+                      value={disasterQuery}
+                      onChange={(e) => setDisasterQuery(e.target.value)}
+                      placeholder="筛选灾难..."
+                      className={`w-44 rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} py-1.5 pr-3 pl-8 text-xs text-white outline-none placeholder:text-[#64748b]`}
+                    />
                   </div>
                 </div>
-              )}
 
-              {activeTab === 'Save' && (
-                <div className="flex flex-col gap-2">
-                  <div className="text-xs font-bold text-[#96a0b4]">位置保存</div>
-                  <button
-                    onClick={() => {
-                      const pos = {
-                        x: Math.round((Math.random() * 200 - 100) * 10) / 10,
-                        y: Math.round((12 + Math.random() * 25) * 10) / 10,
-                        z: Math.round((Math.random() * 200 - 100) * 10) / 10,
-                      };
-                      setSavedPos(pos);
-                      notify('位置已保存');
-                    }}
-                    className="h-[34px] w-full rounded-lg bg-[#262c3e] text-[13px] font-bold text-[#ebf0fa] hover:brightness-110"
-                  >
-                    保存当前位置
-                  </button>
-                  <button
-                    onClick={() => {
-                      if (savedPos) {
-                        notify(`已传送到保存位置 (${savedPos.x}, ${savedPos.y}, ${savedPos.z})`);
-                      } else {
-                        notify('没有保存的位置');
-                      }
-                    }}
-                    className="h-[34px] w-full rounded-lg bg-[#262c3e] text-[13px] font-bold text-[#ebf0fa] hover:brightness-110"
-                  >
-                    传送到已保存位置
-                  </button>
-                  <button
-                    onClick={() => {
-                      setSavedPos(null);
-                      notify('已清除保存位置');
-                    }}
-                    className="h-[34px] w-full rounded-lg bg-[#262c3e] text-[13px] font-bold text-[#ebf0fa] hover:brightness-110"
-                  >
-                    清除已保存位置
-                  </button>
-                  <div
-                    className={`mt-1 flex h-9 items-center rounded-lg bg-[#1a1e2c] px-2.5 text-[13px] ${
-                      savedPos ? 'text-[#32b46e]' : 'text-[#96a0b4]'
-                    }`}
-                  >
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {filteredDisasters.map(([displayName]) => {
+                    const isQueued = lastQueued === displayName;
+                    return (
+                      <button
+                        key={displayName}
+                        type="button"
+                        onClick={() => handleQueueDisaster(displayName)}
+                        className={`truncate rounded-lg border px-3 py-2 text-left text-xs font-medium transition ${
+                          isQueued
+                            ? vip31Mode
+                              ? `${seasonal.accentBg} border-transparent text-white`
+                              : 'border-[#ef4444] bg-[#7f1d1d] text-white'
+                            : `${seasonal.border} ${seasonal.subSurfaceBg} text-[#e2e8f0] hover:brightness-125`
+                        }`}
+                      >
+                        {displayName}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'Save' && (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
+                <div>
+                  <div className="text-xs text-[#94a3b8]">已保存坐标 (CFrame)</div>
+                  <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-white">
                     {savedPos
-                      ? `位置: 已保存 (${savedPos.x}, ${savedPos.y}, ${savedPos.z})`
-                      : '位置: 未保存'}
+                      ? `X: ${savedPos.x}  ·  Y: ${savedPos.y}  ·  Z: ${savedPos.z}`
+                      : '暂未保存任何坐标'}
                   </div>
-
-                  <div className="mt-2 text-xs font-bold text-[#96a0b4]">其他</div>
-                  <button
-                    onClick={() => notify('Server Hopping... (PlaceId: 7479931846)')}
-                    className="h-[34px] w-full rounded-lg bg-[#262c3e] text-[13px] font-bold text-[#ebf0fa] hover:brightness-110"
-                  >
-                    Server Hop（换服）
-                  </button>
                 </div>
-              )}
+                <button
+                  type="button"
+                  onClick={() => notify('Server Hopping (PlaceId: 7479931846)')}
+                  className={`whitespace-nowrap shrink-0 rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-4 py-2 text-xs font-semibold text-white hover:brightness-110`}
+                >
+                  Server Hop（换服）
+                </button>
+              </div>
 
-              {activeTab === 'Music' && (
-                <div className="flex flex-col gap-2">
-                  <div className="text-xs font-bold text-[#96a0b4]">游戏音乐</div>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const pos = {
+                      x: Math.round((Math.random() * 200 - 100) * 10) / 10,
+                      y: Math.round((12 + Math.random() * 25) * 10) / 10,
+                      z: Math.round((Math.random() * 200 - 100) * 10) / 10,
+                    };
+                    setSavedPos(pos);
+                    notify('位置已保存');
+                  }}
+                  className={`whitespace-nowrap shrink-0 rounded-lg px-4 py-2 text-xs font-semibold text-white hover:brightness-110 ${seasonal.accentBg}`}
+                >
+                  保存当前位置
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (savedPos) {
+                      notify(`已传送到 (${savedPos.x}, ${savedPos.y}, ${savedPos.z})`);
+                    } else {
+                      notify('没有保存的位置');
+                    }
+                  }}
+                  className={`whitespace-nowrap shrink-0 rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-4 py-2 text-xs font-semibold text-white hover:brightness-110`}
+                >
+                  传送到已保存位置
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSavedPos(null);
+                    notify('已清除保存位置');
+                  }}
+                  className="whitespace-nowrap shrink-0 rounded-lg border border-white/10 px-4 py-2 text-xs font-semibold text-[#94a3b8] hover:text-white"
+                >
+                  清除位置
+                </button>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'Music' && (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
+                <div className="flex items-center gap-3">
+                  {musicMuted ? (
+                    <VolumeX className="h-5 w-5 text-[#f87171]" />
+                  ) : (
+                    <Volume2 className="h-5 w-5 text-[#e2e8f0]" />
+                  )}
+                  <div>
+                    <div className="text-sm font-medium text-white">SoundService 主音量</div>
+                    <div className="font-mono text-xs tabular-nums text-[#94a3b8]">
+                      {musicMuted ? '已静音 (0%)' : `${Math.round(musicVolume * 100)}%`}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
                   <button
+                    type="button"
                     onClick={() => {
                       const next = !musicMuted;
                       setMusicMuted(next);
                       notify(next ? '已静音' : '已取消静音');
                     }}
-                    className={`h-[34px] w-full rounded-lg text-[13px] font-bold text-[#ebf0fa] ${
-                      musicMuted ? 'bg-[#3778dc]' : 'bg-[#262c3e]'
+                    className={`whitespace-nowrap shrink-0 rounded-lg px-4 py-2 text-xs font-semibold text-white ${
+                      musicMuted
+                        ? seasonal.accentBg
+                        : `border ${seasonal.border} ${seasonal.subSurfaceBg}`
                     }`}
                   >
-                    {musicMuted ? '取消静音' : '静音 / 取消静音'}
+                    {musicMuted ? '取消静音' : '静音'}
                   </button>
                   <button
-                    onClick={() => notify('已停止 4 个声音')}
-                    className="h-[34px] w-full rounded-lg bg-[#262c3e] text-[13px] font-bold text-[#ebf0fa] hover:brightness-110"
+                    type="button"
+                    onClick={() => notify('已停止所有正在播放的 Sound')}
+                    className={`whitespace-nowrap shrink-0 rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-4 py-2 text-xs font-semibold text-white hover:brightness-110`}
                   >
                     停止全部声音
                   </button>
-                  <div className="mt-1 text-xs text-[#96a0b4]">
-                    音量: {Math.floor(musicVolume * 100)}%
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <button
-                      onClick={() => setMusicVolume((v) => Math.max(0, Math.round((v - 0.1) * 10) / 10))}
-                      className="h-8 rounded-lg bg-[#262c3e] text-[13px] font-bold text-[#ebf0fa] hover:brightness-110"
-                    >
-                      音量 -
-                    </button>
-                    <button
-                      onClick={() => setMusicVolume((v) => Math.min(1, Math.round((v + 0.1) * 10) / 10))}
-                      className="h-8 rounded-lg bg-[#262c3e] text-[13px] font-bold text-[#ebf0fa] hover:brightness-110"
-                    >
-                      音量 +
-                    </button>
-                  </div>
-                  <p className="mt-2 text-[11px] leading-relaxed text-[#96a0b4]">
-                    静音会关闭 SoundService 主音量
-                    <br />
-                    停止全部声音会 Stop 所有正在播放的 Sound
-                  </p>
                 </div>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
+              </div>
 
-      {/* Simulated Workspace / Game State Controls */}
-      <div className="w-full max-w-sm rounded-xl border border-white/10 bg-[#121620] p-4">
-        <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-sm font-bold text-[#ebf0fa]">模拟环境参数 (Workspace.Values)</h3>
-          <span className="text-[11px] text-[#96a0b4]">PlaceId: 7479931846</span>
+              <div>
+                <label className="mb-2 block text-xs text-[#94a3b8]">调节游戏音量</label>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={10}
+                  value={Math.round(musicVolume * 100)}
+                  onChange={(e) => setMusicVolume(Number(e.target.value) / 100)}
+                  className="w-full accent-current"
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Right Simulation Parameters Panel */}
+      <aside
+        className={`rounded-xl border ${seasonal.border} ${seasonal.surfaceBg} p-6 lg:col-span-4`}
+      >
+        <div className="border-b border-white/10 pb-3">
+          <h3 className="text-sm font-semibold text-white">模拟游戏环境</h3>
+          <p className="mt-0.5 text-xs text-[#94a3b8]">
+            用于测试不同灾难与地图分支逻辑
+          </p>
         </div>
 
-        <div className="space-y-3 text-xs">
+        <div className="mt-4 space-y-4 text-xs">
           <div>
-            <label className="mb-1 block text-[#96a0b4]">CurrentDisaster</label>
+            <label className="mb-1.5 block text-[#94a3b8]">CurrentDisaster</label>
             <select
               value={currentDisaster}
               onChange={(e) => setCurrentDisaster(e.target.value)}
-              className="w-full rounded-lg border border-white/10 bg-[#1a1e2c] px-2.5 py-2 text-xs text-[#ebf0fa] outline-none"
+              className={`w-full rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-3 py-2 text-xs text-white outline-none`}
             >
               {WORLD_DISASTER_PRESETS.map((d) => (
                 <option key={d} value={d}>
@@ -732,57 +759,55 @@ export const DisastersWarningPanel: React.FC<Props> = ({ onNotify, theme }) => {
             </select>
           </div>
 
-          <label className="flex cursor-pointer items-center justify-between rounded-lg bg-[#1a1e2c] px-3 py-2">
-            <span className="text-[#ebf0fa]">DangerAlert (危险警报)</span>
-            <input
-              type="checkbox"
-              checked={dangerAlert}
-              onChange={(e) => setDangerAlert(e.target.checked)}
-              className="accent-[#3778dc]"
-            />
-          </label>
-
-          <label className="flex cursor-pointer items-center justify-between rounded-lg bg-[#1a1e2c] px-3 py-2">
-            <span className="text-[#ebf0fa]">Blue Moon Mall (商场地图)</span>
-            <input
-              type="checkbox"
-              checked={onBlueMoonMall}
-              onChange={(e) => setOnBlueMoonMall(e.target.checked)}
-              className="accent-[#32b46e]"
-            />
-          </label>
-
-          <label className="flex cursor-pointer items-center justify-between rounded-lg bg-[#1a1e2c] px-3 py-2">
-            <span className="text-[#ebf0fa]">地图存在 Flares (沙尘暴分支)</span>
-            <input
-              type="checkbox"
-              checked={flaresFound}
-              onChange={(e) => setFlaresFound(e.target.checked)}
-              className="accent-[#ffa050]"
-            />
-          </label>
-
-          <label className="flex cursor-pointer items-center justify-between rounded-lg bg-[#1a1e2c] px-3 py-2">
-            <span className="text-[#ebf0fa]">地图存在 ShelterDoor (避难所门)</span>
-            <input
-              type="checkbox"
-              checked={shelterFound}
-              onChange={(e) => setShelterFound(e.target.checked)}
-              className="accent-[#3778dc]"
-            />
-          </label>
-
-          <label className="flex cursor-pointer items-center justify-between rounded-lg bg-[#1a1e2c] px-3 py-2">
-            <span className="text-[#ebf0fa]">VIP / 3.1 服务器 (排队功能可用)</span>
-            <input
-              type="checkbox"
-              checked={vip31Mode}
-              onChange={(e) => setVip31Mode(e.target.checked)}
-              className="accent-[#3778dc]"
-            />
-          </label>
+          <div className="divide-y divide-white/10">
+            <label className="flex cursor-pointer items-center justify-between py-2.5">
+              <span className="text-[#e2e8f0]">DangerAlert（危险警报）</span>
+              <input
+                type="checkbox"
+                checked={dangerAlert}
+                onChange={(e) => setDangerAlert(e.target.checked)}
+                className="h-4 w-4"
+              />
+            </label>
+            <label className="flex cursor-pointer items-center justify-between py-2.5">
+              <span className="text-[#e2e8f0]">Blue Moon Mall 地图</span>
+              <input
+                type="checkbox"
+                checked={onBlueMoonMall}
+                onChange={(e) => setOnBlueMoonMall(e.target.checked)}
+                className="h-4 w-4"
+              />
+            </label>
+            <label className="flex cursor-pointer items-center justify-between py-2.5">
+              <span className="text-[#e2e8f0]">地图存在 Flares</span>
+              <input
+                type="checkbox"
+                checked={flaresFound}
+                onChange={(e) => setFlaresFound(e.target.checked)}
+                className="h-4 w-4"
+              />
+            </label>
+            <label className="flex cursor-pointer items-center justify-between py-2.5">
+              <span className="text-[#e2e8f0]">地图存在 ShelterDoor</span>
+              <input
+                type="checkbox"
+                checked={shelterFound}
+                onChange={(e) => setShelterFound(e.target.checked)}
+                className="h-4 w-4"
+              />
+            </label>
+            <label className="flex cursor-pointer items-center justify-between py-2.5">
+              <span className="text-[#e2e8f0]">VIP / 3.1 服务器模式</span>
+              <input
+                type="checkbox"
+                checked={vip31Mode}
+                onChange={(e) => setVip31Mode(e.target.checked)}
+                className="h-4 w-4"
+              />
+            </label>
+          </div>
         </div>
-      </div>
+      </aside>
     </div>
   );
 };

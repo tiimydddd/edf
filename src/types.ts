@@ -4,6 +4,4 @@ export interface ScriptNotification {
   text: string;
 }
 
-export type ScriptId = 'disasters' | 'pressure' | 'tau';
-
-export type UiTheme = 'christmas' | 'classic';
+export type ScriptId = 'tau' | 'disasters';

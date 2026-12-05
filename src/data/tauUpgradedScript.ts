@@ -180,7 +180,31 @@ local function resetRoundState(reason)
     N("新回合已重置状态锁 (" .. tostring(reason or "Map") .. ")")
 end
 
--- ===== 圣诞主题 UI =====
+-- ===== 随几月几日自动切换主题 =====
+local function getDateTheme()
+    local d = os.date("*t")
+    local m, day = d.month, d.day
+    local dateStr = string.format("%d月%d日", m, day)
+    if m == 12 then
+        local tag = (day >= 24 and day <= 26) and "圣诞节" or (day == 31 and "跨年夜" or "圣诞季")
+        return { Name = dateStr .. " · " .. tag, Bg = Color3.fromRGB(17, 25, 23), Top = Color3.fromRGB(127, 29, 29), Tab = Color3.fromRGB(23, 34, 31), Accent = Color3.fromRGB(185, 28, 28), On = Color3.fromRGB(22, 163, 74), Border = Color3.fromRGB(217, 119, 6), Text = Color3.fromRGB(254, 243, 199) }
+    elseif (m == 1 and (day <= 3 or day >= 20)) or (m == 2 and day <= 20 and day ~= 14) then
+        local tag = (m == 1 and day <= 3) and "元旦" or "新春"
+        return { Name = dateStr .. " · " .. tag, Bg = Color3.fromRGB(27, 17, 19), Top = Color3.fromRGB(153, 27, 27), Tab = Color3.fromRGB(36, 22, 25), Accent = Color3.fromRGB(220, 38, 38), On = Color3.fromRGB(217, 119, 6), Border = Color3.fromRGB(245, 158, 11), Text = Color3.fromRGB(254, 243, 199) }
+    elseif m == 2 and day == 14 then
+        return { Name = dateStr .. " · 情人节", Bg = Color3.fromRGB(27, 18, 26), Top = Color3.fromRGB(157, 23, 77), Tab = Color3.fromRGB(36, 24, 34), Accent = Color3.fromRGB(190, 24, 93), On = Color3.fromRGB(219, 39, 119), Border = Color3.fromRGB(244, 114, 182), Text = Color3.fromRGB(252, 231, 243) }
+    elseif (m == 10 and day >= 24) or (m == 11 and day <= 2) then
+        return { Name = dateStr .. " · 万圣夜", Bg = Color3.fromRGB(26, 20, 16), Top = Color3.fromRGB(154, 52, 18), Tab = Color3.fromRGB(35, 27, 21), Accent = Color3.fromRGB(234, 88, 12), On = Color3.fromRGB(234, 88, 12), Border = Color3.fromRGB(251, 146, 60), Text = Color3.fromRGB(255, 237, 213) }
+    elseif m >= 3 and m <= 5 then
+        return { Name = dateStr .. " · 春季", Bg = Color3.fromRGB(17, 27, 24), Top = Color3.fromRGB(6, 95, 70), Tab = Color3.fromRGB(23, 36, 32), Accent = Color3.fromRGB(5, 150, 105), On = Color3.fromRGB(16, 185, 129), Border = Color3.fromRGB(52, 211, 153), Text = Color3.fromRGB(209, 250, 229) }
+    elseif m >= 6 and m <= 8 then
+        return { Name = dateStr .. " · 盛夏", Bg = Color3.fromRGB(17, 24, 34), Top = Color3.fromRGB(3, 105, 161), Tab = Color3.fromRGB(23, 32, 46), Accent = Color3.fromRGB(2, 132, 199), On = Color3.fromRGB(14, 165, 233), Border = Color3.fromRGB(56, 189, 248), Text = Color3.fromRGB(224, 242, 254) }
+    else
+        return { Name = dateStr .. " · 常规", Bg = Color3.fromRGB(18, 22, 32), Top = Color3.fromRGB(30, 41, 59), Tab = Color3.fromRGB(26, 34, 48), Accent = Color3.fromRGB(59, 130, 246), On = Color3.fromRGB(34, 197, 94), Border = Color3.fromRGB(100, 116, 139), Text = Color3.fromRGB(241, 245, 249) }
+    end
+end
+local Theme = getDateTheme()
+
 pcall(function()
     local pg = LP:FindFirstChild("PlayerGui")
     if pg then
@@ -209,19 +233,19 @@ if not Gui.Parent then return end
 local Main = Instance.new("Frame")
 Main.Size = UDim2.new(0, 316, 0, 480)
 Main.Position = UDim2.new(0, 12, 0.16, 0)
-Main.BackgroundColor3 = Color3.fromRGB(18, 24, 23)
+Main.BackgroundColor3 = Theme.Bg
 Main.BorderSizePixel = 0
 Main.Active = true
 Main.Parent = Gui
 Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 10)
 local stroke = Instance.new("UIStroke", Main)
-stroke.Color = Color3.fromRGB(217, 119, 6)
+stroke.Color = Theme.Border
 stroke.Thickness = 1.2
 stroke.Transparency = 0.35
 
 local TB = Instance.new("Frame")
 TB.Size = UDim2.new(1, 0, 0, 32)
-TB.BackgroundColor3 = Color3.fromRGB(127, 29, 29)
+TB.BackgroundColor3 = Theme.Top
 TB.BorderSizePixel = 0
 TB.Parent = Main
 Instance.new("UICorner", TB).CornerRadius = UDim.new(0, 10)
@@ -230,17 +254,17 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -60, 1, 0)
 Title.Position = UDim2.new(0, 10, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "🎄 tau mini+ · 圣诞防坑版"
-Title.TextColor3 = Color3.fromRGB(254, 243, 199)
+Title.Text = "tau mini+ · " .. Theme.Name
+Title.TextColor3 = Theme.Text
 Title.Font = Enum.Font.GothamBold
-Title.TextSize = 13
+Title.TextSize = 12
 Title.TextXAlignment = Enum.TextXAlignment.Left
 Title.Parent = TB
 
 local MinB = Instance.new("TextButton")
 MinB.Size = UDim2.new(0, 22, 0, 22)
 MinB.Position = UDim2.new(1, -50, 0, 5)
-MinB.BackgroundColor3 = Color3.fromRGB(27, 58, 43)
+MinB.BackgroundColor3 = Theme.Tab
 MinB.Text = "-"
 MinB.TextColor3 = Color3.new(1, 1, 1)
 MinB.Font = Enum.Font.GothamBold
@@ -251,7 +275,7 @@ Instance.new("UICorner", MinB).CornerRadius = UDim.new(0, 5)
 local ClB = Instance.new("TextButton")
 ClB.Size = UDim2.new(0, 22, 0, 22)
 ClB.Position = UDim2.new(1, -25, 0, 5)
-ClB.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
+ClB.BackgroundColor3 = Theme.Accent
 ClB.Text = "x"
 ClB.TextColor3 = Color3.new(1, 1, 1)
 ClB.Font = Enum.Font.GothamBold
@@ -262,7 +286,7 @@ Instance.new("UICorner", ClB).CornerRadius = UDim.new(0, 5)
 local TabBar = Instance.new("Frame")
 TabBar.Size = UDim2.new(1, -12, 0, 26)
 TabBar.Position = UDim2.new(0, 6, 0, 36)
-TabBar.BackgroundColor3 = Color3.fromRGB(26, 36, 33)
+TabBar.BackgroundColor3 = Theme.Tab
 TabBar.BorderSizePixel = 0
 TabBar.Parent = Main
 Instance.new("UICorner", TabBar).CornerRadius = UDim.new(0, 6)
@@ -273,7 +297,7 @@ tabLay.Padding = UDim.new(0, 4)
 local function mkTab(name)
     local b = Instance.new("TextButton")
     b.Size = UDim2.new(0, 72, 1, -4)
-    b.BackgroundColor3 = Color3.fromRGB(26, 36, 33)
+    b.BackgroundColor3 = Theme.Tab
     b.Text = name
     b.TextColor3 = Color3.fromRGB(180, 195, 190)
     b.Font = Enum.Font.GothamBold
@@ -341,7 +365,7 @@ local function mkTog(par, y, text, on)
     local btn = Instance.new("TextButton")
     btn.Size = UDim2.new(0, 38, 0, 16)
     btn.Position = UDim2.new(1, -38, 0.5, -8)
-    btn.BackgroundColor3 = on and Color3.fromRGB(22, 163, 74) or Color3.fromRGB(55, 65, 62)
+    btn.BackgroundColor3 = on and Theme.On or Color3.fromRGB(55, 65, 62)
     btn.Text = ""
     btn.Parent = row
     Instance.new("UICorner", btn).CornerRadius = UDim.new(1, 0)
@@ -356,7 +380,7 @@ end
 
 local function setTog(btn, kn, on)
     if not btn or not kn then return end
-    btn.BackgroundColor3 = on and Color3.fromRGB(22, 163, 74) or Color3.fromRGB(55, 65, 62)
+    btn.BackgroundColor3 = on and Theme.On or Color3.fromRGB(55, 65, 62)
     kn.Position = on and UDim2.new(1, -14, 0.5, -6) or UDim2.new(0, 2, 0.5, -6)
 end
 
@@ -487,11 +511,11 @@ local function swTab(name)
     for k, p in pairs(Pages) do p.Visible = (k == name) end
     local map = {["主页"] = T1, ["地图物品"] = T2, ["传送/求救"] = T3, ["储存"] = T4}
     for _, tb in pairs({T1, T2, T3, T4}) do
-        tb.BackgroundColor3 = Color3.fromRGB(26, 36, 33)
+        tb.BackgroundColor3 = Theme.Tab
         tb.TextColor3 = Color3.fromRGB(180, 195, 190)
     end
     if map[name] then
-        map[name].BackgroundColor3 = Color3.fromRGB(185, 28, 28)
+        map[name].BackgroundColor3 = Theme.Accent
         map[name].TextColor3 = Color3.new(1, 1, 1)
     end
     if name == "传送/求救" then pcall(refPlrList) end
