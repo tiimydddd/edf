@@ -65,7 +65,7 @@ const DEFAULT_CONFIG: TauConfig = {
   AutoIdol: true,
   Fullbright: true,
   SkipSpecialMode: false,
-  FastHop: true,
+  FastHop: false,
   TweenMove: true,
   Noclip: false,
   InfJump: false,
@@ -73,7 +73,7 @@ const DEFAULT_CONFIG: TauConfig = {
   AutoDodge: false,
   SafePad: false,
   AutoReload: true,
-  MinStaySec: 20,
+  MinStaySec: 64,
   LobbyProtectAt: 1,
   ESP: true,
   AutoHop: true,
@@ -171,14 +171,18 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
   const [gotIdol, setGotIdol] = useState(false);
   const [serverFrag, setServerFrag] = useState(0);
   const [shelterAvailable, setShelterAvailable] = useState(true);
-  const [currentJobId, setCurrentJobId] = useState('srv-1042');
+  const currentJobId = 'srv-1042';
   const [hopCount, setHopCount] = useState(0);
 
   const [emptyScanStreak, setEmptyScanStreak] = useState(0);
   const [sawLootThisRound, setSawLootThisRound] = useState(false);
   const [foundThisRound, setFoundThisRound] = useState(false);
   const [lockNoHop, setLockNoHop] = useState(false);
-  const [stayElapsed, setStayElapsed] = useState(0);
+  const [rejoinCountdown, setRejoinCountdown] = useState(DEFAULT_CONFIG.MinStaySec);
+  const [rejoinBusy, setRejoinBusy] = useState(false);
+  const [lastRejoinMeta, setLastRejoinMeta] = useState<{ time: string; reason: string } | null>(null);
+  const rejoiningRef = useRef(false);
+  const rejoinTimeoutRef = useRef<number | null>(null);
 
   const [helpStatus, setHelpStatus] = useState('待命');
   const [saveStatus, setSaveStatus] = useState('未操作');
@@ -210,7 +214,15 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
       if (key === 'BlackHole' && next.BlackHole) next.PartTornado = false;
       if (key === 'PartTornado' && next.PartTornado) next.BlackHole = false;
       if (key === 'Auto') {
-        notify(next.Auto ? 'Auto 已开启' : 'Auto 已关闭');
+        if (next.Auto) setRejoinCountdown(next.MinStaySec);
+        notify(next.Auto ? 'Auto 已开启（已重置重进倒计时）' : 'Auto 已关闭');
+      } else if (key === 'AutoHop') {
+        if (next.AutoHop) setRejoinCountdown(next.MinStaySec);
+        notify(
+          next.AutoHop
+            ? `已开启 ${next.MinStaySec}s 无碎片自动重进当前服`
+            : '已关闭自动重进当前服',
+        );
       } else if (key === 'SafePad') {
         notify(next.SafePad ? '已升空至高空安全观战台' : '已收起安全观战台');
       }
@@ -218,18 +230,40 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
     });
   };
 
+  const applyLoadedConfig = (parsed: { V?: number; C?: Partial<TauConfig> }, source: string) => {
+    if (!parsed || !parsed.C) return false;
+    setConfig((prev) => {
+      const next: TauConfig = { ...prev, ...parsed.C };
+      if (parsed.V !== 3) {
+        next.MinStaySec = 64;
+        next.FastHop = false;
+        try {
+          window.localStorage.setItem(SAVE_KEY, JSON.stringify({ V: 3, C: next }));
+        } catch {
+          // ignore storage quota errors
+        }
+      }
+      setRejoinCountdown(next.MinStaySec);
+      return next;
+    });
+    setSaveStatus(source);
+    return true;
+  };
+
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem(SAVE_KEY);
       if (!raw) return;
-      const parsed = JSON.parse(raw) as { C?: Partial<TauConfig> };
-      if (parsed && parsed.C) {
-        setConfig((prev) => ({ ...prev, ...parsed.C }));
-        setSaveStatus('已从浏览器缓存自动恢复');
-      }
+      const parsed = JSON.parse(raw) as { V?: number; C?: Partial<TauConfig> };
+      applyLoadedConfig(parsed, '已从浏览器缓存自动恢复');
     } catch {
       // ignore invalid storage
     }
+    return () => {
+      if (rejoinTimeoutRef.current !== null) {
+        window.clearTimeout(rejoinTimeoutRef.current);
+      }
+    };
   }, []);
 
   const simRef = useRef({
@@ -248,7 +282,6 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
     hopBlocked,
     sawLootThisRound,
     emptyScanStreak,
-    stayElapsed,
     serverFrag,
     notify,
   });
@@ -268,17 +301,44 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
     hopBlocked,
     sawLootThisRound,
     emptyScanStreak,
-    stayElapsed,
     serverFrag,
     notify,
   };
 
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      setStayElapsed((s) => s + 1);
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, []);
+  const triggerSimulatedRejoin = (reason: string, bypassCountdown = false) => {
+    const s = simRef.current;
+    if (rejoiningRef.current) return;
+    if (s.hopBlocked) {
+      s.notify(
+        s.hasFragLock
+          ? '防坑拦截：当前有碎片、眼镜或 Chad 锁，禁止重进'
+          : `防坑拦截：大厅进度 ${s.serverFrag}/${NEED_FRAG} 达到保底，禁止重进`,
+      );
+      return;
+    }
+    if (!bypassCountdown && !s.config.AutoHop) return;
+
+    rejoiningRef.current = true;
+    setRejoinBusy(true);
+    setEmptyScanStreak(0);
+    setHopCount((c) => c + 1);
+    const nowTime = formatTrendTime(new Date());
+    setLastRejoinMeta({ time: nowTime, reason });
+    s.notify(`精确重进当前服 → ${currentJobId} (${reason})`);
+
+    if (rejoinTimeoutRef.current !== null) {
+      window.clearTimeout(rejoinTimeoutRef.current);
+    }
+    rejoinTimeoutRef.current = window.setTimeout(() => {
+      rejoinTimeoutRef.current = null;
+      rejoiningRef.current = false;
+      setRejoinBusy(false);
+      setRejoinCountdown(simRef.current.config.MinStaySec);
+    }, 1200);
+  };
+
+  const rejoinFnRef = useRef(triggerSimulatedRejoin);
+  rejoinFnRef.current = triggerSimulatedRejoin;
 
   const stepSnowfieldSimulation = (manual = false) => {
     const s = simRef.current;
@@ -374,18 +434,11 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
     });
   }, [serverFrag, myFrag, mapFragments, simPulse]);
 
-  const triggerSimulatedSmartHop = (reason: string) => {
-    const nextJob = `srv-${Math.floor(1000 + Math.random() * 8999)}`;
-    setCurrentJobId(nextJob);
-    setHopCount((c) => c + 1);
-    setStayElapsed(0);
-    setEmptyScanStreak(0);
-    notify(`避重换服 → ${nextJob} (${reason})`);
-  };
-
+  // Unified 1000ms auto-loot & precise 64-second current-server rejoin timer
   useEffect(() => {
     const id = window.setInterval(() => {
       const s = simRef.current;
+      if (rejoiningRef.current) return;
 
       if (s.config.Auto) {
         if (s.mapFragments > 0) {
@@ -398,6 +451,7 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
           setSawLootThisRound(true);
           setLockNoHop(true);
           setEmptyScanStreak(0);
+          setRejoinCountdown(s.config.MinStaySec);
           return;
         }
         if (!s.config.OnlyFrag && !s.gotGlasses && s.mapGlasses > 0) {
@@ -406,6 +460,7 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
           setFoundThisRound(true);
           setSawLootThisRound(true);
           setLockNoHop(true);
+          setRejoinCountdown(s.config.MinStaySec);
           s.notify('已拾取神秘眼镜（留意 Chad 掉落碎片）');
           return;
         }
@@ -420,31 +475,39 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
       const stillHasLoot =
         s.mapFragments > 0 || (!s.config.OnlyFrag && s.mapGlasses > 0);
 
-      if (s.hopBlocked || stillHasLoot || !s.config.Auto) {
+      if (s.hopBlocked || stillHasLoot || !s.config.Auto || !s.config.AutoHop) {
         setEmptyScanStreak(0);
+        setRejoinCountdown(s.config.MinStaySec);
         return;
       }
 
-      if (s.config.AutoHop && s.config.SkipSpecialMode && s.isSpecialNoFragMode) {
-        triggerSimulatedSmartHop(`跳过 ${s.roundMode}`);
+      if (s.config.SkipSpecialMode && s.isSpecialNoFragMode) {
+        rejoinFnRef.current(`覆盖模式 ${s.roundMode} 无碎片，重进当前服`);
         return;
       }
 
-      const fastReady =
-        s.config.FastHop && s.mapNormalLoot > 0 && s.stayElapsed >= 4;
-      const stayReady = s.stayElapsed >= s.config.MinStaySec;
-
-      if (s.config.AutoHop && (fastReady || stayReady)) {
+      if (s.config.FastHop && s.mapNormalLoot > 0) {
         setEmptyScanStreak((prev) => {
           const next = prev + 1;
           if (next >= 2 && !s.hopBlocked) {
-            triggerSimulatedSmartHop(fastReady ? '物资已刷且 0 碎片' : '空图超时');
+            rejoinFnRef.current('物资已刷且 0 碎片，重进当前服');
             return 0;
           }
           return next;
         });
+        return;
       }
-    }, 1500);
+
+      setEmptyScanStreak(0);
+      setRejoinCountdown((prev) => {
+        const clamped = Math.min(prev, s.config.MinStaySec);
+        if (clamped <= 1) {
+          rejoinFnRef.current(`倒数 ${s.config.MinStaySec}s 无碎片自动重进`);
+          return 0;
+        }
+        return clamped - 1;
+      });
+    }, 1000);
     return () => window.clearInterval(id);
   }, []);
 
@@ -458,7 +521,7 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
 
   const handleSaveConfig = () => {
     try {
-      window.localStorage.setItem(SAVE_KEY, JSON.stringify({ C: config }));
+      window.localStorage.setItem(SAVE_KEY, JSON.stringify({ V: 3, C: config }));
       setSaveStatus('已保存至 localStorage');
       notify('设置已保存');
     } catch {
@@ -473,10 +536,8 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
         setSaveStatus('暂无本地存档');
         return;
       }
-      const parsed = JSON.parse(raw) as { C?: Partial<TauConfig> };
-      if (parsed && parsed.C) {
-        setConfig((prev) => ({ ...prev, ...parsed.C }));
-        setSaveStatus('已读取本地存档');
+      const parsed = JSON.parse(raw) as { V?: number; C?: Partial<TauConfig> };
+      if (applyLoadedConfig(parsed, '已读取本地存档')) {
         notify('设置已读取');
       }
     } catch {
@@ -499,7 +560,7 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
     setFoundThisRound(false);
     setLockNoHop(false);
     setEmptyScanStreak(0);
-    setStayElapsed(0);
+    setRejoinCountdown(config.MinStaySec);
     unlockHoldRef.current = 0;
     setSimPhaseLabel('新回合已开始，等待扫描雪域碎片');
     notify(`进入下一局：已清本局锁（保留大厅 ${serverFrag}/${NEED_FRAG}）`);
@@ -514,30 +575,47 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
   let hopGuardMessage = '待命';
   let hopGuardColor = 'text-[#94a3b8]';
   const stillLoot = mapFragments > 0 || (!config.OnlyFrag && mapGlasses > 0);
+  const rejoinCountingDown =
+    !rejoinBusy &&
+    !hasFragLock &&
+    !lobbyProtected &&
+    !stillLoot &&
+    config.Auto &&
+    config.AutoHop &&
+    !(config.SkipSpecialMode && isSpecialNoFragMode) &&
+    !(config.FastHop && mapNormalLoot > 0);
+  const rejoinProgressPct = rejoinCountingDown
+    ? Math.min(100, Math.max(0, ((config.MinStaySec - rejoinCountdown) / Math.max(1, config.MinStaySec)) * 100))
+    : 0;
 
-  if (hasFragLock) {
+  if (rejoinBusy) {
+    hopGuardMessage = `正在精确重进当前服务器 (${currentJobId})...`;
+    hopGuardColor = 'text-[#38bdf8]';
+  } else if (hasFragLock) {
     hopGuardMessage = mapChadActive
-      ? '已锁定：Chad Boss 在场或持有碎片/眼镜，禁止换服'
-      : '已锁定：检测到碎片或眼镜，禁止换服与自动重进';
+      ? '已锁定：Chad Boss 在场或持有碎片/眼镜，已暂停倒计时并禁止重进'
+      : '已锁定：检测到碎片或眼镜，已暂停倒计时并禁止重进当前服';
     hopGuardColor = 'text-[#4ade80]';
   } else if (lobbyProtected) {
-    hopGuardMessage = `已保房：大厅进度 ${serverFrag}/${NEED_FRAG} 达到保底阈值 ${config.LobbyProtectAt}/5，禁止换服`;
+    hopGuardMessage = `已保房：大厅进度 ${serverFrag}/${NEED_FRAG} 达到保底阈值 ${config.LobbyProtectAt}/5，禁止重进`;
     hopGuardColor = seasonal.highlightText;
   } else if (stillLoot) {
-    hopGuardMessage = '地图存在目标物资，等待自动拾取';
+    hopGuardMessage = '地图存在目标物资，等待自动拾取（已重置倒计时）';
     hopGuardColor = 'text-[#38bdf8]';
   } else if (!config.Auto) {
-    hopGuardMessage = 'Auto 未开启';
-  } else if (config.AutoHop && config.SkipSpecialMode && isSpecialNoFragMode) {
-    hopGuardMessage = `${roundMode} 无碎片且未达保底阈值，准备安全换服`;
+    hopGuardMessage = `Auto 未开启（开启后开始 ${config.MinStaySec}s 重进倒计时）`;
+  } else if (!config.AutoHop) {
+    hopGuardMessage = '自动重进当前服已关闭';
+  } else if (config.SkipSpecialMode && isSpecialNoFragMode) {
+    hopGuardMessage = `${roundMode} 无碎片且未达保底阈值，准备重进当前服 (${currentJobId})`;
     hopGuardColor = seasonal.highlightText;
   } else if (config.FastHop && mapNormalLoot > 0) {
-    hopGuardMessage = `普通物资点已刷新 (${mapNormalLoot}) 且 0 碎片，快速确认 ${emptyScanStreak}/2`;
+    hopGuardMessage = `普通物资点已刷新 (${mapNormalLoot}) 且 0 碎片，快速确认 ${emptyScanStreak}/2 → 重进 ${currentJobId}`;
     hopGuardColor = 'text-[#38bdf8]';
-  } else if (stayElapsed < config.MinStaySec) {
-    hopGuardMessage = `等待地图刷新 (${config.MinStaySec - stayElapsed}s)`;
+  } else if (rejoinCountdown > 0) {
+    hopGuardMessage = `无碎片倒数 ${rejoinCountdown}s → 精确重进当前服 (${currentJobId})`;
   } else {
-    hopGuardMessage = `空图确认 ${emptyScanStreak}/2`;
+    hopGuardMessage = `倒数结束，正在重进当前服 (${currentJobId})...`;
   }
 
   return (
@@ -737,12 +815,27 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
           </div>
         </div>
 
-        {/* Guard Status Line */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 py-3 text-xs">
-          <span className={`font-medium ${hopGuardColor}`}>{hopGuardMessage}</span>
-          <span className="font-mono tabular-nums text-[#94a3b8]">
-            已换服 {hopCount} 次
-          </span>
+        {/* Guard Status Line & Precise Rejoin Countdown Bar */}
+        <div className="space-y-2 border-b border-white/10 py-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className={`font-medium ${hopGuardColor}`}>{hopGuardMessage}</span>
+            <div className="flex items-center gap-3 font-mono tabular-nums text-[#94a3b8]">
+              {lastRejoinMeta && (
+                <span title={lastRejoinMeta.reason}>
+                  上次 {lastRejoinMeta.time}
+                </span>
+              )}
+              <span>已重进当前服 {hopCount} 次</span>
+            </div>
+          </div>
+          {rejoinCountingDown && (
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#38bdf8] to-[#818cf8] transition-all duration-700 ease-linear"
+                style={{ width: `${rejoinProgressPct}%` }}
+              />
+            </div>
+          )}
         </div>
 
         {/* Active Tab Content */}
@@ -823,22 +916,22 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
                     seasonal={seasonal}
                   />
                   <ToggleControl
-                    label="空图自动换服（过滤同服）"
-                    description="自动排除当前与已访问 JobId，优先低人数服"
+                    label="64秒无碎片自动重进当前服 (Rejoin)"
+                    description="倒数结束后重进当前 JobId，不会切换到其他服务器"
                     checked={config.AutoHop}
                     onToggle={() => toggleKey('AutoHop')}
                     seasonal={seasonal}
                   />
                   <ToggleControl
-                    label="换服自动续跑 (Loadstring)"
-                    description="换服时通过 queue_on_teleport 自动重连 GitHub Raw 脚本"
+                    label="重进自动续跑 (Loadstring)"
+                    description="重进时通过 queue_on_teleport 自动重连 GitHub Raw 脚本"
                     checked={config.AutoReload}
                     onToggle={() => toggleKey('AutoReload')}
                     seasonal={seasonal}
                   />
                   <ToggleControl
-                    label="FastHop 快速换服"
-                    description="检测到普通物资已刷新且 0 碎片时提前换服"
+                    label="FastHop 提前重进"
+                    description="默认关闭；开启后发现普通物资且 0 碎片会提前重进当前服"
                     checked={config.FastHop}
                     onToggle={() => toggleKey('FastHop')}
                     seasonal={seasonal}
@@ -882,20 +975,11 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    if (hopBlocked) {
-                      notify(
-                        hasFragLock
-                          ? '防坑拦截：当前有碎片或眼镜锁，禁止换服'
-                          : `防坑拦截：大厅进度 ${serverFrag}/5 达到保底，禁止换服`,
-                      );
-                    } else {
-                      triggerSimulatedSmartHop('手动安全换服');
-                    }
-                  }}
-                  className={`whitespace-nowrap shrink-0 rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-4 py-2.5 text-xs font-semibold text-white transition hover:brightness-110`}
+                  disabled={rejoinBusy}
+                  onClick={() => triggerSimulatedRejoin('手动重进当前服', true)}
+                  className={`whitespace-nowrap shrink-0 rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-4 py-2.5 text-xs font-semibold text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60`}
                 >
-                  安全换服（过滤同服）
+                  {rejoinBusy ? '正在重进当前服...' : '立即重进当前服（Rejoin）'}
                 </button>
               </div>
             </div>
@@ -1297,6 +1381,7 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
             <button
               type="button"
               onClick={() => {
+                setAutoFragSim(false);
                 setMapFragments(0);
                 setMapGlasses(0);
                 setMapChadActive(false);
@@ -1306,6 +1391,9 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
                 setLockNoHop(false);
                 setMyFrag(0);
                 setGotGlasses(false);
+                setEmptyScanStreak(0);
+                setRejoinCountdown(config.MinStaySec);
+                notify(`已进入无碎片模拟：已暂停自动刷碎片，开启 ${config.MinStaySec}s 重进倒计时`);
               }}
               className={`rounded-lg border ${seasonal.border} ${seasonal.subSurfaceBg} px-3 py-2 font-medium text-[#7dd3fc] hover:brightness-125`}
             >
@@ -1323,21 +1411,23 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
           <div className="space-y-3 border-t border-white/10 pt-3">
             <div>
               <div className="mb-1 flex justify-between text-[#94a3b8]">
-                <span>最短停留秒数</span>
+                <span>重进倒数秒数（默认 64s）</span>
                 <span className="font-mono tabular-nums text-white">{config.MinStaySec}s</span>
               </div>
               <input
                 type="range"
-                min={10}
-                max={65}
-                step={5}
+                min={16}
+                max={120}
+                step={4}
                 value={config.MinStaySec}
-                onChange={(e) =>
+                onChange={(e) => {
+                  const nextSec = Number(e.target.value);
                   setConfig((prev) => ({
                     ...prev,
-                    MinStaySec: Number(e.target.value),
-                  }))
-                }
+                    MinStaySec: nextSec,
+                  }));
+                  setRejoinCountdown(nextSec);
+                }}
                 className="w-full"
               />
             </div>

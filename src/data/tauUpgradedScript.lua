@@ -39,11 +39,11 @@ local DEFAULT_C = {
     AutoDodge = false,         -- 自动躲避附近龙卷风/危险源
     SafePad = false,           -- 高空安全观战台
     AutoHop = true,
-    FastHop = true,            -- 地图普通物资刷新且无碎片时快速换服
-    AutoReload = true,         -- 换服时通过 queue_on_teleport 自动重载脚本
-    SkipSpecialMode = false,   -- 带防坑保护: 仅当无碎片锁且大厅<保底阈值才跳 Trollnado/Skirmish/Doomsday
-    LobbyProtectAt = 1,        -- 大厅碎片 >= 该值时禁止换服 (防把快开的房间跳丢)
-    MinStaySec = 20,           -- 快速检测最短停留秒数
+    FastHop = false,           -- 关 = 严格倒数 MinStaySec(默认64秒) 后重进当前服
+    AutoReload = true,         -- 重进时通过 queue_on_teleport 自动重载脚本
+    SkipSpecialMode = false,   -- 带防坑保护: 仅当无碎片锁且大厅<保底阈值才跳过 Trollnado/Skirmish/Doomsday
+    LobbyProtectAt = 1,        -- 大厅碎片 >= 该值时禁止重进 (防把快开的房间丢掉)
+    MinStaySec = 64,           -- 倒数 64 秒无碎片自动重进当前服务器 (Rejoin)
     AFK = true,
     Rejoin = true,
     AutoHelp = true,
@@ -80,7 +80,8 @@ local S = {
     tried = setmetatable({}, {__mode = "k"}),
     failCounts = setmetatable({}, {__mode = "k"}),
     ignoredPickups = setmetatable({}, {__mode = "k"}),
-    espItems = {}, lastEspLabels = true,
+    espItems = {}, lastEspLabels = true, espHlCount = 0,
+    charParts = {}, charConns = {},
     isMin = false, disposed = false, conns = {},
     joinTime = tick(), emptyStreak = 0, foundRound = false, sawLoot = false,
     lockNoHop = false, rejoining = false, pendingHop = false,
@@ -123,8 +124,8 @@ local function isPlayerDescendant(o)
     return false
 end
 
-local function isLobbyOrDisplay(o)
-    local lobby = workspace:FindFirstChild("Lobby")
+local function isLobbyOrDisplay(o, cachedLobby)
+    local lobby = cachedLobby ~= nil and cachedLobby or workspace:FindFirstChild("Lobby")
     if lobby and (o == lobby or o:IsDescendantOf(lobby)) then return true end
     local cur = o.Parent
     for _ = 1, 5 do
@@ -147,6 +148,21 @@ end
 
 local function isTrackableClass(o)
     return o and o.Parent and (o:IsA("Model") or o:IsA("BasePart") or o:IsA("Tool"))
+end
+
+local function mightBeTrackedName(name)
+    local n = string.lower(tostring(name or ""))
+    return string.find(n, "frag", 1, true) ~= nil
+        or string.find(n, "碎片", 1, true) ~= nil
+        or string.find(n, "glass", 1, true) ~= nil
+        or string.find(n, "shade", 1, true) ~= nil
+        or string.find(n, "眼镜", 1, true) ~= nil
+        or string.find(n, "墨镜", 1, true) ~= nil
+        or string.find(n, "chad", 1, true) ~= nil
+        or string.find(n, "idol", 1, true) ~= nil
+        or string.find(n, "key", 1, true) ~= nil
+        or string.find(n, "钥匙", 1, true) ~= nil
+        or inL(n, Lists.LootHint)
 end
 
 local function nameLooksKey(name)
@@ -313,6 +329,7 @@ local function best(o)
     if not o then return nil end
     local ok, res = pcall(function()
         if o:IsA("BasePart") then return o end
+        if o:IsA("Model") and o.PrimaryPart then return o.PrimaryPart end
         local pr = o:FindFirstChildWhichIsA("ProximityPrompt", true)
         if pr and pr.Parent and pr.Parent:IsA("BasePart") then return pr.Parent end
         return o:FindFirstChildWhichIsA("BasePart", true)
@@ -600,7 +617,7 @@ local L = {}
 L.Status = mkL(P1, 0, "状态: 关闭 | 模式: Standard", Color3.fromRGB(255, 110, 110))
 L.Frag = mkL(P1, 18, "血月碎片: 地图 0 | 本局 0 | 大厅 0/5", Color3.fromRGB(254, 215, 170))
 L.Glass = mkL(P1, 36, "神秘眼镜: 无 | Chad: 无 | Idol: 0", Color3.fromRGB(165, 243, 252))
-L.Hop = mkL(P1, 54, "换服状态: 待命", Color3.fromRGB(147, 197, 253))
+L.Hop = mkL(P1, 54, "重进状态: 待命", Color3.fromRGB(147, 197, 253))
 L.Hazard = mkL(P1, 72, "最近危险源: 安全 (未发现龙卷风)", Color3.fromRGB(134, 239, 172))
 
 local B = {}
@@ -615,16 +632,16 @@ mkTog(P1, 264, "InfJump", "无限连跳 InfJump (避风防跌落)")
 mkTog(P1, 288, "SpeedBoost", "疾跑加速 (WalkSpeed = 32)")
 mkTog(P1, 312, "AutoDodge", "自动避风 AutoDodge (危险自动升空)")
 mkTog(P1, 336, "SafePad", "高空安全观战台 (生成浮空玻璃台)")
-mkTog(P1, 360, "AutoHop", "空图快速换服 (过滤同服)")
-mkTog(P1, 384, "AutoReload", "换服自动续跑脚本 (Loadstring)")
+mkTog(P1, 360, "AutoHop", "64秒无碎片自动重进当前服 (Rejoin)")
+mkTog(P1, 384, "AutoReload", "重进自动续跑脚本 (Loadstring)")
 mkTog(P1, 408, "SkipSpecialMode", "无碎片跳过覆盖模式 (带保底)")
 mkTog(P1, 432, "AFK", "Anti-AFK 防踢")
 mkTog(P1, 456, "Rejoin", "断线重进 (有碎片/Chad锁)")
 
 B.Shel = mkBtn(P1, 486, "先拿钥匙 → 传送避难所", Color3.fromRGB(30, 64, 50))
 B.Reset = mkBtn(P1, 516, "进入下一局 (清本局锁保留大厅)", Color3.fromRGB(55, 65, 81))
-B.HopNow = mkBtn(P1, 546, "安全换服 (若无碎片且未达保底)", Color3.fromRGB(153, 27, 27))
-mkL(P1, 578, "防坑规则: 有碎片/眼镜/Chad 或 大厅>=1/5 绝对不跳", Color3.fromRGB(251, 191, 36))
+B.HopNow = mkBtn(P1, 546, "立即重进当前服 (受碎片/Chad锁保护)", Color3.fromRGB(153, 27, 27))
+mkL(P1, 578, "防坑规则: 有碎片/眼镜/Chad 或 大厅>=1/5 绝对不重进", Color3.fromRGB(251, 191, 36))
 
 -- Page 2: 物品清单
 mkL(P2, 0, "=== 当前地图扫描清单 ===", Color3.fromRGB(251, 191, 36))
@@ -770,18 +787,35 @@ table.insert(S.conns, UIS.JumpRequest:Connect(function()
     end
 end))
 
+local function rebuildCharParts(c)
+    for i = #S.charConns, 1, -1 do pcall(function() S.charConns[i]:Disconnect() end) S.charConns[i] = nil end
+    table.clear(S.charParts)
+    if not c then return end
+    for _, p in ipairs(c:GetDescendants()) do
+        if p:IsA("BasePart") then table.insert(S.charParts, p) end
+    end
+    table.insert(S.charConns, c.DescendantAdded:Connect(function(p)
+        if p:IsA("BasePart") then table.insert(S.charParts, p) end
+    end))
+end
+if LP.Character then rebuildCharParts(LP.Character) end
+table.insert(S.conns, LP.CharacterAdded:Connect(rebuildCharParts))
+
 table.insert(S.conns, RunService.Stepped:Connect(function()
     if S.disposed then return end
-    local c = LP.Character
-    if not c then return end
     if C.Noclip then
-        for _, p in ipairs(c:GetDescendants()) do
-            if p:IsA("BasePart") and p.CanCollide then p.CanCollide = false end
+        for i = #S.charParts, 1, -1 do
+            local p = S.charParts[i]
+            if p and p.Parent then
+                if p.CanCollide then p.CanCollide = false end
+            else
+                table.remove(S.charParts, i)
+            end
         end
     end
-    local hum = c:FindFirstChildOfClass("Humanoid")
-    if hum then
-        if C.SpeedBoost and hum.WalkSpeed ~= 32 then
+    if C.SpeedBoost then
+        local hum = HUM()
+        if hum and hum.WalkSpeed ~= 32 then
             pcall(function() hum.WalkSpeed = 32 end)
         end
     end
@@ -815,14 +849,15 @@ local function toggleSafePad(enable)
 end
 
 -- Fullbright & Lobby/Mode readers
+local FULLBRIGHT_AMB = Color3.fromRGB(128, 128, 128)
 local function applyFullbright()
     if not C.Fullbright then return end
     pcall(function()
-        Lighting.Brightness = 2
-        Lighting.ClockTime = 14
-        Lighting.FogEnd = 100000
-        Lighting.GlobalShadows = false
-        Lighting.OutdoorAmbient = Color3.fromRGB(128, 128, 128)
+        if Lighting.Brightness ~= 2 then Lighting.Brightness = 2 end
+        if math.abs(Lighting.ClockTime - 14) > 0.1 then Lighting.ClockTime = 14 end
+        if Lighting.FogEnd < 99999 then Lighting.FogEnd = 100000 end
+        if Lighting.GlobalShadows ~= false then Lighting.GlobalShadows = false end
+        if Lighting.OutdoorAmbient ~= FULLBRIGHT_AMB then Lighting.OutdoorAmbient = FULLBRIGHT_AMB end
     end)
 end
 
@@ -883,7 +918,7 @@ local function detectCurrentMode()
         return
     end
     local now = tick()
-    if now - S.lastModeSearch < 15 then return end
+    if now - S.lastModeSearch < 60 then return end
     S.lastModeSearch = now
     local detectedObj = nil
     pcall(function()
@@ -912,15 +947,19 @@ espFolder.Name = "tau_esp"
 local function clrESP()
     for _, c in ipairs(espFolder:GetChildren()) do c:Destroy() end
     table.clear(S.espItems)
+    S.espHlCount = 0
 end
 
 local function addESP(o, col, tagText)
     local part = best(o)
     if not part then return end
     pcall(function()
-        local hl = Instance.new("Highlight", espFolder)
-        hl.Adornee = o:IsA("Model") and o or part
-        hl.FillColor = col; hl.OutlineColor = col; hl.FillTransparency = 0.55
+        if S.espHlCount < 18 then
+            S.espHlCount = S.espHlCount + 1
+            local hl = Instance.new("Highlight", espFolder)
+            hl.Adornee = o:IsA("Model") and o or part
+            hl.FillColor = col; hl.OutlineColor = col; hl.FillTransparency = 0.55
+        end
         if C.ESPLabels then
             local h = HRP()
             local dist = h and math.floor((part.Position - h.Position).Magnitude) or 0
@@ -1002,11 +1041,12 @@ local function fullScan(yieldBudget)
     end
     local prevF, prevC = countTable(Track.kF), countTable(Track.kChad)
     pcall(function()
+        local cachedLobby = workspace:FindFirstChild("Lobby")
         local list = workspace:GetDescendants()
         for i = 1, #list do
             if S.disposed then break end
             local o = list[i]
-            if o and o.Parent then
+            if o and o.Parent and isTrackableClass(o) and mightBeTrackedName(o.Name) and not isLobbyOrDisplay(o, cachedLobby) then
                 if isF(o) then Track.kF[o] = true
                 elseif isG(o) then Track.kG[o] = true
                 elseif isChad(o) then Track.kChad[o] = true
@@ -1153,24 +1193,6 @@ local function queueSelfReload()
     end)
 end
 
-local function pickBestServer()
-    local candidates = {}
-    local ok, raw = pcall(function()
-        return game:HttpGet("https://games.roblox.com/v1/games/" .. PLACE .. "/servers/Public?sortOrder=Asc&limit=100")
-    end)
-    if not ok or not raw then return nil end
-    local parsedOk, data = pcall(function() return HS:JSONDecode(raw) end)
-    if not parsedOk or not data or not data.data then return nil end
-    for _, srv in ipairs(data.data) do
-        if srv.id and srv.id ~= game.JobId and not S.visitedJobIds[srv.id]
-            and (srv.playing or 0) >= 1 and (srv.playing or 0) < (srv.maxPlayers or 10) - 1 then
-            table.insert(candidates, srv)
-        end
-    end
-    table.sort(candidates, function(a, b) return (a.playing or 99) < (b.playing or 99) end)
-    return candidates[1] and candidates[1].id or nil
-end
-
 local function doSmartHop(reason)
     if S.pendingHop or S.rejoining then return end
     if isHopBlocked() then
@@ -1178,18 +1200,20 @@ local function doSmartHop(reason)
         return
     end
     S.pendingHop = true
-    N("换服中: " .. tostring(reason or "空图"))
+    local jobId = tostring(game.JobId or "")
+    N("正在重进当前服务器: " .. tostring(reason or "倒数结束"))
     queueSelfReload()
     task.spawn(function()
-        local targetJob = pickBestServer()
+        task.wait(0.2)
         if isHopBlocked() then S.pendingHop = false return end
-        if targetJob then
-            S.visitedJobIds[targetJob] = tick()
-            pcall(function() TS:TeleportToPlaceInstance(PLACE, targetJob, LP) end)
-        else
+        local ok = false
+        if jobId ~= "" then
+            ok = pcall(function() TS:TeleportToPlaceInstance(PLACE, jobId, LP) end)
+        end
+        if not ok then
             pcall(function() TS:Teleport(PLACE, LP) end)
         end
-        task.delay(8, function() S.pendingHop = false end)
+        task.delay(10, function() S.pendingHop = false end)
     end)
 end
 
@@ -1197,7 +1221,7 @@ end
 B.Save.MouseButton1Click:Connect(function()
     local ok = pcall(function()
         if typeof(writefile) ~= "function" then error("no writefile") end
-        writefile(SAVE_FILE, HS:JSONEncode({C = C}))
+        writefile(SAVE_FILE, HS:JSONEncode({V = 3, C = C}))
     end)
     L.Save.Text = ok and "储存: 已保存" or "储存失败"
     if ok then N("已保存") end
@@ -1210,6 +1234,13 @@ local function loadConfig()
         local data = HS:JSONDecode(readfile(SAVE_FILE))
         if typeof(data.C) == "table" then
             for k, v in pairs(data.C) do if C[k] ~= nil then C[k] = v end end
+            if data.V ~= 3 then
+                C.MinStaySec = 64
+                C.FastHop = false
+                if typeof(writefile) == "function" then
+                    pcall(writefile, SAVE_FILE, HS:JSONEncode({V = 3, C = C}))
+                end
+            end
         end
     end)
     if ok then
@@ -1242,13 +1273,13 @@ B.ResetCfg.MouseButton1Click:Connect(function()
 end)
 
 table.insert(S.conns, workspace.DescendantAdded:Connect(function(o)
-    if S.disposed or not isTrackableClass(o) then return end
+    if S.disposed or not isTrackableClass(o) or not mightBeTrackedName(o.Name) then return end
     task.defer(function()
         if S.disposed or not o or not o.Parent then return end
         pcall(function()
             if isF(o) then Track.kF[o] = true; markHasFrag("出现碎片"); playChime(Gui)
             elseif isG(o) then Track.kG[o] = true; S.sawLoot = true; playChime(Gui)
-            elseif isChad(o) then Track.kChad[o] = true; markHasFrag("Chad登场"); playChime(Gui); N("⚠ Chad 已刷新，自动锁服防跳！")
+            elseif isChad(o) then Track.kChad[o] = true; markHasFrag("Chad登场"); playChime(Gui); N("⚠ Chad 已刷新，自动锁服防重进！")
             elseif isCursedIdol(o) then Track.kCI[o] = true
             elseif isIdol(o) then Track.kI[o] = true
             elseif isKey(o) then Track.kK[o] = true
@@ -1463,6 +1494,7 @@ local function shutdownScript()
     clearFunFX()
     pcall(function() if funFolder then funFolder:Destroy() end end)
     if S.activeMoveTween then pcall(function() S.activeMoveTween:Cancel() end) S.activeMoveTween = nil end
+    for i = #S.charConns, 1, -1 do pcall(function() S.charConns[i]:Disconnect() end) S.charConns[i] = nil end
     for i = #S.conns, 1, -1 do pcall(function() S.conns[i]:Disconnect() end) S.conns[i] = nil end
     pcall(clrESP)
     if UI.Loader and UI.Loader.Parent then pcall(function() UI.Loader:Destroy() end) end
@@ -1473,7 +1505,7 @@ local function shutdownScript()
 end
 UI.ClB.MouseButton1Click:Connect(shutdownScript)
 
--- 主循环
+-- 主循环（零周期性全图卡顿 + 64 秒倒数重进当前服）
 task.spawn(function()
     pcall(loadConfig)
     task.spawn(function() pcall(fullScan, true); pcall(detectCurrentMode) end)
@@ -1483,11 +1515,11 @@ task.spawn(function()
         pcall(function()
             local now = tick()
             if C.Fullbright then applyFullbright() end
-            if now - S.lastFullScan >= 12 and not S.scanning then
-                task.spawn(function() fullScan(true); detectCurrentMode() end)
-            elseif now - S.lastFullScan >= 2 then
-                scanNearestHazard()
+            scanNearestHazard()
+            if S.modeValObj and S.modeValObj.Parent then
                 detectCurrentMode()
+            elseif now - S.lastModeSearch >= 60 then
+                task.spawn(detectCurrentMode)
             end
             if now - S.lastLobbyRead >= 120 then S.lastLobbyRead = now; task.spawn(readLobbyFrag) end
 
@@ -1579,20 +1611,28 @@ task.spawn(function()
 
             if isHopBlocked() then
                 S.emptyStreak = 0
-                L.Hop.Text = hasFragLock() and "有碎片/眼镜/Chad → 禁止换服" or string.format("大厅 %d/%d → 保房不跳", S.serverFrag, S.NEED_FRAG)
+                S.joinTime = now
+                L.Hop.Text = hasFragLock() and "有碎片/眼镜/Chad → 禁止重进" or string.format("大厅 %d/%d → 保房不重进", S.serverFrag, S.NEED_FRAG)
             elseif fc == 0 and (C.OnlyFrag or gc == 0) and C.Auto and C.AutoHop then
                 local elapsed = now - S.joinTime
+                local targetSec = tonumber(C.MinStaySec) or 64
+                local remain = math.max(0, math.ceil(targetSec - elapsed))
                 if C.SkipSpecialMode and S.isSpecial then
                     doSmartHop("覆盖物资模式无碎片")
-                elseif (lc > 0 or elapsed >= C.MinStaySec) then
+                elseif C.FastHop and lc > 0 then
                     S.emptyStreak = S.emptyStreak + 1
-                    L.Hop.Text = string.format("快速检测无碎片 %d/2", S.emptyStreak)
-                    if S.emptyStreak >= 2 then doSmartHop(lc > 0 and "物资已刷且无碎片" or "超时空图") end
+                    L.Hop.Text = string.format("快速检测无碎片 %d/2 → 重进", S.emptyStreak)
+                    if S.emptyStreak >= 2 then doSmartHop("物资已刷且无碎片") end
+                elseif remain <= 0 then
+                    L.Hop.Text = "倒数结束 → 正在重进当前服..."
+                    doSmartHop(string.format("倒数 %ds 无碎片重进", targetSec))
                 else
-                    L.Hop.Text = string.format("等待地图刷新 %.0fs", C.MinStaySec - elapsed)
+                    L.Hop.Text = string.format("无碎片倒数 %ds → 重进当前服", remain)
                 end
             else
-                L.Hop.Text = "换服状态: 待命"
+                S.emptyStreak = 0
+                S.joinTime = now
+                L.Hop.Text = "重进状态: 待命"
             end
         end)
         task.wait(1)
@@ -1609,7 +1649,7 @@ B.ScanNow.MouseButton1Click:Connect(function()
     end)
 end)
 B.Reset.MouseButton1Click:Connect(function() resetRoundState("手动") end)
-B.HopNow.MouseButton1Click:Connect(function() doSmartHop("手动安全换服") end)
+B.HopNow.MouseButton1Click:Connect(function() doSmartHop("手动重进当前服") end)
 
 local simpleKeys = {"Auto", "OnlyFrag", "AutoIdol", "Fullbright", "ESP", "TweenMove", "Noclip", "InfJump", "AutoDodge", "AutoHop", "AutoReload", "SkipSpecialMode", "AFK", "Rejoin", "AutoHelp", "SpinRainbow", "FakeNado"}
 for _, key in ipairs(simpleKeys) do
@@ -1617,6 +1657,10 @@ for _, key in ipairs(simpleKeys) do
     if t then
         t.btn.MouseButton1Click:Connect(function()
             C[key] = not C[key]
+            if (key == "Auto" or key == "AutoHop") and C[key] then
+                S.joinTime = tick()
+                S.emptyStreak = 0
+            end
             setTog(key, C[key])
         end)
     end
