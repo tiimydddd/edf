@@ -109,10 +109,22 @@ local function inL(name, list)
     return false
 end
 
-local function nameLooksFrag(name)
-    local n = string.lower(tostring(name or ""))
-    if inL(name, Lists.Frag) then return true end
-    if (string.find(n, "fragment", 1, true) or string.find(n, "碎片", 1, true))
+local function promptText(o)
+    if not o then return "" end
+    local ok, txt = pcall(function()
+        local pr = o:IsA("ProximityPrompt") and o or o:FindFirstChildOfClass("ProximityPrompt")
+        if pr then
+            return tostring(pr.ObjectText or "") .. " " .. tostring(pr.ActionText or "")
+        end
+        return ""
+    end)
+    return ok and txt or ""
+end
+
+local function nameLooksFrag(name, ptxt)
+    local n = string.lower(tostring(name or "") .. " " .. tostring(ptxt or ""))
+    if inL(name, Lists.Frag) or (ptxt and ptxt ~= "" and inL(ptxt, Lists.Frag)) then return true end
+    if (string.find(n, "fragment", 1, true) or string.find(n, "shard", 1, true) or string.find(n, "碎片", 1, true))
         and (string.find(n, "blood", 1, true) or string.find(n, "moon", 1, true) or string.find(n, "血月", 1, true)) then
         return true
     end
@@ -122,6 +134,8 @@ end
 local function isPlayerDescendant(o)
     for _, pl in ipairs(Players:GetPlayers()) do
         if pl.Character and (o == pl.Character or o:IsDescendantOf(pl.Character)) then return true end
+        local bp = pl:FindFirstChild("Backpack")
+        if bp and (o == bp or o:IsDescendantOf(bp)) then return true end
     end
     return false
 end
@@ -135,10 +149,7 @@ local function isLobbyOrDisplay(o, cachedLobby)
         local n = string.lower(cur.Name)
         if string.find(n, "lobby", 1, true)
             or string.find(n, "showcase", 1, true)
-            or string.find(n, "shop", 1, true)
-            or string.find(n, "display", 1, true)
             or string.find(n, "leaderboard", 1, true)
-            or string.find(n, "statue", 1, true)
             or string.find(n, "trophy", 1, true)
             or string.find(n, "viproom", 1, true) then
             return true
@@ -155,6 +166,9 @@ end
 local function mightBeTrackedName(name)
     local n = string.lower(tostring(name or ""))
     return string.find(n, "frag", 1, true) ~= nil
+        or string.find(n, "shard", 1, true) ~= nil
+        or string.find(n, "blood", 1, true) ~= nil
+        or string.find(n, "moon", 1, true) ~= nil
         or string.find(n, "碎片", 1, true) ~= nil
         or string.find(n, "glass", 1, true) ~= nil
         or string.find(n, "shade", 1, true) ~= nil
@@ -179,9 +193,11 @@ local function nameLooksKey(name)
         or string.match(n, "[%s_%-]key[%s_%-]?%d*$") ~= nil
 end
 
-local function isF(o)
-    if not isTrackableClass(o) or not nameLooksFrag(o.Name) then return false end
-    if o.Parent ~= workspace and nameLooksFrag(o.Parent.Name) then return false end
+local function isF(o, ptxt)
+    if not isTrackableClass(o) then return false end
+    local pt = ptxt ~= nil and ptxt or promptText(o)
+    if not nameLooksFrag(o.Name, pt) then return false end
+    if o.Parent ~= workspace and nameLooksFrag(o.Parent.Name, "") then return false end
     return not isPlayerDescendant(o) and not isLobbyOrDisplay(o)
 end
 
@@ -262,7 +278,7 @@ local function tweenToCFrame(targetCF, forceInterrupt, watchObj)
 
     local safeGoal = uprightCF(targetCF.Position, h.CFrame)
     local dist = (h.Position - safeGoal.Position).Magnitude
-    if dist > 2200 and not forceInterrupt then return false end
+    if dist > 3500 and not forceInterrupt then return false end
 
     if not C.TweenMove or dist <= 5 then
         pcall(function()
@@ -327,10 +343,18 @@ local function tweenToCFrame(targetCF, forceInterrupt, watchObj)
     return not cancelledByGone
 end
 
-local function best(o)
+local function best(o, preferInteract)
     if not o then return nil end
     local ok, res = pcall(function()
         if o:IsA("BasePart") then return o end
+        if preferInteract then
+            local handle = o:FindFirstChild("Handle")
+            if handle and handle:IsA("BasePart") then return handle end
+            local pr = o:FindFirstChildWhichIsA("ProximityPrompt", true)
+            if pr and pr.Parent and pr.Parent:IsA("BasePart") then return pr.Parent end
+            local tt = o:FindFirstChildWhichIsA("TouchTransmitter", true)
+            if tt and tt.Parent and tt.Parent:IsA("BasePart") then return tt.Parent end
+        end
         if o:IsA("Model") and o.PrimaryPart then return o.PrimaryPart end
         local pr = o:FindFirstChildWhichIsA("ProximityPrompt", true)
         if pr and pr.Parent and pr.Parent:IsA("BasePart") then return pr.Parent end
@@ -1036,6 +1060,47 @@ local function isValidWorldItem(o)
     return y > -180 and y < 1800
 end
 
+local function classifyCandidate(o, ptxt, cachedLobby)
+    if not o or not o.Parent or not isTrackableClass(o) then return end
+    if isLobbyOrDisplay(o, cachedLobby) then return end
+    if isF(o, ptxt) then
+        Track.kF[o] = true
+        return "F"
+    elseif isG(o) or (ptxt and ptxt ~= "" and inL(ptxt, Lists.Glass) and not isPlayerDescendant(o)) then
+        Track.kG[o] = true
+        return "G"
+    elseif isChad(o) then
+        Track.kChad[o] = true
+        return "C"
+    elseif isCursedIdol(o) then
+        Track.kCI[o] = true
+        return "CI"
+    elseif isIdol(o) then
+        Track.kI[o] = true
+        return "I"
+    elseif isKey(o) then
+        Track.kK[o] = true
+        return "K"
+    elseif isNormalLoot(o) then
+        Track.kLoot[o] = true
+        return "L"
+    end
+end
+
+local function resolvePromptTarget(pr)
+    if not pr or not pr.Parent then return nil end
+    local p = pr.Parent
+    if p:IsA("Model") or p:IsA("Tool") then return p end
+    if p:IsA("BasePart") then
+        if p.Parent and p.Parent ~= workspace and (p.Parent:IsA("Model") or p.Parent:IsA("Tool")) then
+            if nameLooksFrag(p.Parent.Name, "") then return p.Parent end
+            return p
+        end
+        return p
+    end
+    return nil
+end
+
 local function fullScan(yieldBudget)
     if S.scanning then
         return countTable(Track.kF), countTable(Track.kG), countTable(Track.kChad)
@@ -1051,16 +1116,20 @@ local function fullScan(yieldBudget)
         for i = 1, #list do
             if S.disposed then break end
             local o = list[i]
-            if o and o.Parent and isTrackableClass(o) and mightBeTrackedName(o.Name) and not isLobbyOrDisplay(o, cachedLobby) then
-                if isF(o) then Track.kF[o] = true
-                elseif isG(o) then Track.kG[o] = true
-                elseif isChad(o) then Track.kChad[o] = true
-                elseif isCursedIdol(o) then Track.kCI[o] = true
-                elseif isIdol(o) then Track.kI[o] = true
-                elseif isKey(o) then Track.kK[o] = true
-                elseif isNormalLoot(o) then Track.kLoot[o] = true end
+            if o and o.Parent then
+                if o:IsA("ProximityPrompt") then
+                    local pt = tostring(o.ObjectText or "") .. " " .. tostring(o.ActionText or "")
+                    if pt ~= " " then
+                        local target = resolvePromptTarget(o)
+                        if target and isTrackableClass(target) then
+                            classifyCandidate(target, pt, cachedLobby)
+                        end
+                    end
+                elseif isTrackableClass(o) and mightBeTrackedName(o.Name) then
+                    classifyCandidate(o, "", cachedLobby)
+                end
             end
-            if yieldBudget and i % 350 == 0 then
+            if yieldBudget and i % 250 == 0 then
                 task.wait()
             end
         end
@@ -1075,77 +1144,190 @@ local function fullScan(yieldBudget)
     return fc, gc, cc
 end
 
-local function pickup(o, typ)
-    if not o or not o.Parent or S.isMoving or S.ignoredPickups[o] then return end
-    if S.tried[o] and tick() < S.tried[o] then return end
-    local h = HRP()
-    local hum = HUM()
-    local part = best(o)
-    if not h or not hum or hum.Health <= 0 or not part then return end
-    if isLobbyOrDisplay(o) or part.Position.Y < -180 or part.Position.Y > 1800 then
-        S.ignoredPickups[o] = true
-        return
-    end
-    if (part.Position - h.Position).Magnitude > 1800 then
-        S.ignoredPickups[o] = true
-        return
-    end
-
-    S.tried[o] = tick() + 6
-    if typ == "Fragment" or typ == "Glasses" then markHasFrag("pickup") end
-
-    local arrived = tweenToCFrame(CFrame.new(part.Position + Vector3.new(0, 2.5, 0)), false, o)
-    if not arrived or not o or not o.Parent then
-        if not o or not o.Parent then
-            if typ == "Fragment" then
-                S.myF = S.myF + 1
-                S.serverFrag = math.min(S.NEED_FRAG, S.serverFrag + 1)
-                N("碎片 +" .. tostring(S.myF))
-                pcall(readLobbyFrag)
-            elseif typ == "Glasses" then
-                S.gotG = true; N("眼镜已捡")
-            elseif typ == "Idol" then
-                S.gotI = true; N("Idol 已捡")
-            end
-        end
-        return
-    end
-
+local function quickScanShallow()
+    if S.scanning then return end
+    local cachedLobby = workspace:FindFirstChild("Lobby")
+    local prevF, prevC = countTable(Track.kF), countTable(Track.kChad)
     pcall(function()
-        local pr = o:FindFirstChildWhichIsA("ProximityPrompt", true)
-        if pr and typeof(fireproximityprompt) == "function" then pcall(fireproximityprompt, pr) end
-        local cd = o:FindFirstChildWhichIsA("ClickDetector", true)
-        if cd and typeof(fireclickdetector) == "function" then pcall(fireclickdetector, cd) end
-        if typeof(firetouchinterest) == "function" then
-            local curH = HRP()
-            if curH and part and part.Parent then
-                pcall(function() firetouchinterest(curH, part, 0); task.wait(0.05); firetouchinterest(curH, part, 1) end)
+        for _, ch in ipairs(workspace:GetChildren()) do
+            if ch ~= funFolder and ch ~= LP.Character and ch ~= cachedLobby then
+                if isTrackableClass(ch) and mightBeTrackedName(ch.Name) then
+                    classifyCandidate(ch, promptText(ch), cachedLobby)
+                end
+                local n = string.lower(ch.Name)
+                if ch:IsA("Folder") or ch:IsA("Model") then
+                    if string.find(n, "map", 1, true)
+                        or string.find(n, "drop", 1, true)
+                        or string.find(n, "item", 1, true)
+                        or string.find(n, "loot", 1, true)
+                        or string.find(n, "frag", 1, true)
+                        or string.find(n, "pickup", 1, true)
+                        or string.find(n, "spawn", 1, true)
+                        or string.find(n, "event", 1, true) then
+                        for _, sub in ipairs(ch:GetChildren()) do
+                            if isTrackableClass(sub) and mightBeTrackedName(sub.Name) then
+                                classifyCandidate(sub, promptText(sub), cachedLobby)
+                            end
+                        end
+                    end
+                end
             end
         end
     end)
+    local fc, gc, cc = countTable(Track.kF), countTable(Track.kG), countTable(Track.kChad)
+    if fc > 0 or cc > 0 then markHasFrag(cc > 0 and "Chad在场" or "scan") end
+    if gc > 0 then S.sawLoot = true end
+    if fc > prevF or cc > prevC then playChime(Gui) end
+end
 
-    task.delay(0.45, function()
-        if not o or not o.Parent then
-            S.failCounts[o] = nil
-            if typ == "Fragment" then
-                S.myF = S.myF + 1
-                S.serverFrag = math.min(S.NEED_FRAG, S.serverFrag + 1)
-                N("碎片 +" .. tostring(S.myF))
-                pcall(readLobbyFrag)
-            elseif typ == "Glasses" then
-                S.gotG = true; N("眼镜已捡")
-            elseif typ == "Idol" then
-                S.gotI = true; N("Idol 已捡")
-            end
-        else
-            local fails = (S.failCounts[o] or 0) + 1
-            S.failCounts[o] = fails
-            S.tried[o] = tick() + (fails == 1 and 8 or 25)
-            if fails >= 3 then
-                S.ignoredPickups[o] = true
-                Track.kF[o] = nil; Track.kG[o] = nil; Track.kI[o] = nil
+local function triggerPickupInteractions(o, part)
+    pcall(function()
+        -- 1. 触发所有 ProximityPrompt（含父模型上的 Prompt）
+        local prompts = {}
+        local seen = {}
+        local function addPr(pr)
+            if pr and pr:IsA("ProximityPrompt") and not seen[pr] then
+                seen[pr] = true
+                table.insert(prompts, pr)
             end
         end
+        if o:IsA("ProximityPrompt") then addPr(o) end
+        for _, d in ipairs(o:GetDescendants()) do
+            if d:IsA("ProximityPrompt") then addPr(d)
+            elseif d:IsA("ClickDetector") and typeof(fireclickdetector) == "function" then
+                pcall(fireclickdetector, d)
+            end
+        end
+        if o.Parent and o.Parent ~= workspace and nameLooksFrag(o.Parent.Name, "") then
+            addPr(o.Parent:FindFirstChildOfClass("ProximityPrompt"))
+        end
+        for _, pr in ipairs(prompts) do
+            if pr.Parent then
+                pcall(function() pr.HoldDuration = 0 end)
+                pcall(function() pr.MaxActivationDistance = math.max(pr.MaxActivationDistance, 16) end)
+                if typeof(fireproximityprompt) == "function" then
+                    local fired = pcall(fireproximityprompt, pr)
+                    if not fired then pcall(fireproximityprompt, pr, 0) end
+                else
+                    pcall(function()
+                        pr:InputHoldBegin()
+                        task.wait(0.06)
+                        pr:InputHoldEnd()
+                    end)
+                end
+            end
+        end
+        -- 2. 对 Handle / TouchTransmitter 所在部位及若干 BasePart 触发 touch
+        if typeof(firetouchinterest) == "function" then
+            local curH = HRP()
+            if curH then
+                local touched = {}
+                local count = 0
+                local function touchPart(tp)
+                    if tp and tp.Parent and tp:IsA("BasePart") and not touched[tp] and count < 4 then
+                        touched[tp] = true
+                        count = count + 1
+                        pcall(function()
+                            firetouchinterest(curH, tp, 0)
+                            task.wait(0.04)
+                            firetouchinterest(curH, tp, 1)
+                        end)
+                    end
+                end
+                touchPart(part)
+                for _, d in ipairs(o:GetDescendants()) do
+                    if d:IsA("TouchTransmitter") and d.Parent then touchPart(d.Parent) end
+                end
+                if o:IsA("Model") or o:IsA("Tool") then
+                    touchPart(o:FindFirstChild("Handle"))
+                end
+            end
+        end
+    end)
+end
+
+local function recordCollected(o, typ)
+    S.failCounts[o] = nil
+    if typ == "Fragment" then
+        S.myF = S.myF + 1
+        S.serverFrag = math.min(S.NEED_FRAG, S.serverFrag + 1)
+        N("碎片 +" .. tostring(S.myF))
+        pcall(readLobbyFrag)
+    elseif typ == "Glasses" then
+        S.gotG = true; N("眼镜已捡")
+    elseif typ == "Idol" then
+        S.gotI = true; N("Idol 已捡")
+    end
+end
+
+local function pickup(o, typ)
+    if not o or not o.Parent or S.isMoving then return end
+    if typ ~= "Fragment" and S.ignoredPickups[o] then return end
+    if S.tried[o] and tick() < S.tried[o] then return end
+    local h = HRP()
+    local hum = HUM()
+    local part = best(o, true)
+    if not h or not hum or hum.Health <= 0 or not part then return end
+    if isLobbyOrDisplay(o) or part.Position.Y < -180 or part.Position.Y > 1800 then
+        if typ ~= "Fragment" then S.ignoredPickups[o] = true end
+        return
+    end
+    local dist = (part.Position - h.Position).Magnitude
+    if dist > 3500 then return end
+
+    S.tried[o] = tick() + 1.2
+    if typ == "Fragment" or typ == "Glasses" then markHasFrag("pickup") end
+
+    local arrived = tweenToCFrame(CFrame.new(part.Position + Vector3.new(0, 1.5, 0)), false, o)
+    if not o or not o.Parent then
+        recordCollected(o, typ)
+        return
+    end
+    if not arrived then
+        S.tried[o] = tick() + 0.8
+        return
+    end
+
+    -- 到达后若目标移动/下落，重新对齐到最新位置再触发拾取
+    local livePart = best(o, true) or part
+    local curH = HRP()
+    if curH and livePart and livePart.Parent and (livePart.Position - curH.Position).Magnitude <= 60 then
+        pcall(function()
+            curH.AssemblyLinearVelocity = Vector3.zero
+            curH.CFrame = uprightCF(livePart.Position + Vector3.new(0, 1.2, 0), curH.CFrame)
+        end)
+    end
+
+    triggerPickupInteractions(o, livePart)
+
+    task.delay(0.25, function()
+        if not o or not o.Parent then
+            recordCollected(o, typ)
+            return
+        end
+        -- 若仍在地图上，补一次触发
+        local retryPart = best(o, true) or livePart
+        if retryPart and retryPart.Parent then
+            triggerPickupInteractions(o, retryPart)
+        end
+        task.delay(0.25, function()
+            if not o or not o.Parent then
+                recordCollected(o, typ)
+            else
+                local fails = (S.failCounts[o] or 0) + 1
+                S.failCounts[o] = fails
+                if typ == "Fragment" then
+                    -- 血月碎片永不拉黑删除，短冷却后继续自动拾取
+                    S.tried[o] = tick() + math.min(4, 1.2 + fails * 0.6)
+                else
+                    S.tried[o] = tick() + (fails <= 2 and 4 or 12)
+                    if fails >= 5 then
+                        S.ignoredPickups[o] = true
+                        Track.kG[o] = nil; Track.kI[o] = nil
+                    end
+                end
+            end
+        end)
     end)
 end
 
@@ -1326,17 +1508,30 @@ B.ResetCfg.MouseButton1Click:Connect(function()
 end)
 
 table.insert(S.conns, workspace.DescendantAdded:Connect(function(o)
-    if S.disposed or not isTrackableClass(o) or not mightBeTrackedName(o.Name) then return end
+    if S.disposed then return end
+    if o:IsA("ProximityPrompt") then
+        task.defer(function()
+            if S.disposed or not o or not o.Parent then return end
+            pcall(function()
+                local pt = tostring(o.ObjectText or "") .. " " .. tostring(o.ActionText or "")
+                local target = resolvePromptTarget(o)
+                if target and isTrackableClass(target) then
+                    local kind = classifyCandidate(target, pt)
+                    if kind == "F" then markHasFrag("出现碎片"); playChime(Gui)
+                    elseif kind == "G" then S.sawLoot = true; playChime(Gui) end
+                end
+            end)
+        end)
+        return
+    end
+    if not isTrackableClass(o) or not mightBeTrackedName(o.Name) then return end
     task.defer(function()
         if S.disposed or not o or not o.Parent then return end
         pcall(function()
-            if isF(o) then Track.kF[o] = true; markHasFrag("出现碎片"); playChime(Gui)
-            elseif isG(o) then Track.kG[o] = true; S.sawLoot = true; playChime(Gui)
-            elseif isChad(o) then Track.kChad[o] = true; markHasFrag("Chad登场"); playChime(Gui); N("⚠ Chad 已刷新，自动锁服防重进！")
-            elseif isCursedIdol(o) then Track.kCI[o] = true
-            elseif isIdol(o) then Track.kI[o] = true
-            elseif isKey(o) then Track.kK[o] = true
-            elseif isNormalLoot(o) then Track.kLoot[o] = true end
+            local kind = classifyCandidate(o, promptText(o))
+            if kind == "F" then markHasFrag("出现碎片"); playChime(Gui)
+            elseif kind == "G" then S.sawLoot = true; playChime(Gui)
+            elseif kind == "C" then markHasFrag("Chad登场"); playChime(Gui); N("⚠ Chad 已刷新，自动锁服防重进！") end
         end)
     end)
 end))
@@ -1575,9 +1770,17 @@ task.spawn(function()
                 task.spawn(detectCurrentMode)
             end
             if now - S.lastLobbyRead >= 120 then S.lastLobbyRead = now; task.spawn(readLobbyFrag) end
+            if now - (S.lastQuickScan or 0) >= 2.5 then
+                S.lastQuickScan = now
+                quickScanShallow()
+            end
 
             local fc, gc, cc = countTable(Track.kF), countTable(Track.kG), countTable(Track.kChad)
             local ic, cic, kc, lc = countTable(Track.kI), countTable(Track.kCI), countTable(Track.kK), countTable(Track.kLoot)
+
+            if fc == 0 and not S.isMoving and not S.scanning and now - S.lastFullScan >= 35 then
+                task.spawn(function() pcall(fullScan, true) end)
+            end
 
             L.Status.Text = (C.Auto and "状态: Auto ON" or "状态: 关闭") .. " | 模式: " .. S.modeName
             L.Frag.Text = string.format("血月碎片: 地图 %d | 本局 %d | 大厅 %d/%d", fc, S.myF, S.serverFrag, S.NEED_FRAG)
@@ -1607,27 +1810,29 @@ task.spawn(function()
                 L.RHazard.Text = "最近危险源: 安全"
             end
 
-            if C.Auto and not S.isMoving and now - S.lastLootTick >= 1.1 then
+            if C.Auto and not S.isMoving and now - S.lastLootTick >= 0.8 then
                 S.lastLootTick = now
-                local targetObj, targetTyp = nil, nil
-                for o in pairs(Track.kF) do
-                    if o and o.Parent and not S.ignoredPickups[o] and (not S.tried[o] or now >= S.tried[o]) and isValidWorldItem(o) then
-                        targetObj, targetTyp = o, "Fragment"; break
-                    end
-                end
-                if not targetObj and not C.OnlyFrag and not S.gotG then
-                    for o in pairs(Track.kG) do
-                        if o and o.Parent and not S.ignoredPickups[o] and (not S.tried[o] or now >= S.tried[o]) and isValidWorldItem(o) then
-                            targetObj, targetTyp = o, "Glasses"; break
+                local h = HRP()
+                local hp = h and h.Position or Vector3.zero
+                local function pickClosest(tbl, allowIgnored)
+                    local bestObj, bestDist = nil, math.huge
+                    for o in pairs(tbl) do
+                        if o and o.Parent and (allowIgnored or not S.ignoredPickups[o]) and (not S.tried[o] or now >= S.tried[o]) and isValidWorldItem(o) then
+                            local p = best(o, true)
+                            if p then
+                                local d = (p.Position - hp).Magnitude
+                                if d < bestDist then bestDist = d; bestObj = o end
+                            end
                         end
                     end
+                    return bestObj
+                end
+                local targetObj, targetTyp = pickClosest(Track.kF, true), "Fragment"
+                if not targetObj and not C.OnlyFrag and not S.gotG then
+                    targetObj, targetTyp = pickClosest(Track.kG, false), "Glasses"
                 end
                 if not targetObj and C.AutoIdol and not S.gotI then
-                    for o in pairs(Track.kI) do
-                        if o and o.Parent and not S.ignoredPickups[o] and (not S.tried[o] or now >= S.tried[o]) and isValidWorldItem(o) then
-                            targetObj, targetTyp = o, "Idol"; break
-                        end
-                    end
+                    targetObj, targetTyp = pickClosest(Track.kI, false), "Idol"
                 end
                 if targetObj then
                     task.spawn(function() pickup(targetObj, targetTyp) end)
