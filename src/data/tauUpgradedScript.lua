@@ -40,11 +40,11 @@ local DEFAULT_C = {
     SafePad = false,           -- 高空安全观战台
     AutoHop = true,
     KickRejoin = true,         -- 先 Kick("\nRejoining...") 断开连接再传送重进
-    FastHop = false,           -- 关 = 严格倒数 MinStaySec(默认69秒) 后重进当前服
+    FastHop = false,           -- 关 = 严格倒数 MinStaySec(默认75秒) 后重进当前服
     AutoReload = true,         -- 重进时通过 queue_on_teleport 自动重载脚本
     SkipSpecialMode = false,   -- 带防坑保护: 仅当无碎片锁且大厅<保底阈值才跳过 Trollnado/Skirmish/Doomsday
     LobbyProtectAt = 1,        -- 大厅碎片 >= 该值时禁止重进 (防把快开的房间丢掉)
-    MinStaySec = 69,           -- 倒数 69 秒无碎片自动重进当前服务器 (Rejoin)
+    MinStaySec = 75,           -- 倒数 75 秒无碎片自动重进当前服务器 (Rejoin)
     AFK = true,
     Rejoin = true,
     AutoHelp = true,
@@ -636,7 +636,7 @@ mkTog(P1, 264, "InfJump", "无限连跳 InfJump (避风防跌落)")
 mkTog(P1, 288, "SpeedBoost", "疾跑加速 (WalkSpeed = 32)")
 mkTog(P1, 312, "AutoDodge", "自动避风 AutoDodge (危险自动升空)")
 mkTog(P1, 336, "SafePad", "高空安全观战台 (生成浮空玻璃台)")
-mkTog(P1, 360, "AutoHop", "69秒无碎片自动重进当前服 (Rejoin)")
+mkTog(P1, 360, "AutoHop", "75秒无碎片自动重进当前服 (Rejoin)")
 mkTog(P1, 384, "KickRejoin", "断开重进 (先 Kick Rejoining... 再传送)")
 mkTog(P1, 408, "AutoReload", "重进自动续跑脚本 (Loadstring)")
 mkTog(P1, 432, "SkipSpecialMode", "无碎片跳过覆盖模式 (带保底)")
@@ -1263,7 +1263,7 @@ table.insert(S.conns, TS.TeleportInitFailed:Connect(function(plr, result, msg)
             pcall(function() TS:Teleport(game.PlaceId, LP) end)
         end)
     else
-        -- 重置 69s 倒计时而不永久关停 AutoHop
+        -- 重置 75s 倒计时而不永久关停 AutoHop
         S.joinTime = tick()
         L.Hop.Text = is773 and "Error 773：当前子地图/私服限制传送，等待重试" or ("传送失败，重置倒数: " .. txt)
         N(is773 and "Error 773: 当前服限制客户端传送，已重置倒计时" or ("传送失败: " .. txt))
@@ -1274,7 +1274,7 @@ end))
 B.Save.MouseButton1Click:Connect(function()
     local ok = pcall(function()
         if typeof(writefile) ~= "function" then error("no writefile") end
-        writefile(SAVE_FILE, HS:JSONEncode({V = 4, C = C}))
+        writefile(SAVE_FILE, HS:JSONEncode({V = 5, C = C}))
     end)
     L.Save.Text = ok and "储存: 已保存" or "储存失败"
     if ok then N("已保存") end
@@ -1287,11 +1287,11 @@ local function loadConfig()
         local data = HS:JSONDecode(readfile(SAVE_FILE))
         if typeof(data.C) == "table" then
             for k, v in pairs(data.C) do if C[k] ~= nil then C[k] = v end end
-            if data.V ~= 4 then
-                C.MinStaySec = 69
+            if data.V ~= 5 then
+                C.MinStaySec = 75
                 C.FastHop = false
                 if typeof(writefile) == "function" then
-                    pcall(writefile, SAVE_FILE, HS:JSONEncode({V = 4, C = C}))
+                    pcall(writefile, SAVE_FILE, HS:JSONEncode({V = 5, C = C}))
                 end
             end
         end
@@ -1558,7 +1558,7 @@ local function shutdownScript()
 end
 UI.ClB.MouseButton1Click:Connect(shutdownScript)
 
--- 主循环（零周期性全图卡顿 + 69 秒倒数重进当前服）
+-- 主循环（零周期性全图卡顿 + 75 秒倒数重进当前服）
 task.spawn(function()
     pcall(loadConfig)
     task.spawn(function() pcall(fullScan, true); pcall(detectCurrentMode) end)
@@ -1668,7 +1668,7 @@ task.spawn(function()
                 L.Hop.Text = hasFragLock() and "有碎片/眼镜/Chad → 禁止重进" or string.format("大厅 %d/%d → 保房不重进", S.serverFrag, S.NEED_FRAG)
             elseif fc == 0 and (C.OnlyFrag or gc == 0) and C.Auto and C.AutoHop then
                 local elapsed = now - S.joinTime
-                local targetSec = tonumber(C.MinStaySec) or 69
+                local targetSec = tonumber(C.MinStaySec) or 75
                 local remain = math.max(0, math.ceil(targetSec - elapsed))
                 if C.SkipSpecialMode and S.isSpecial then
                     doSmartHop("覆盖物资模式无碎片")
