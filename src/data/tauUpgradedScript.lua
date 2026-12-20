@@ -1205,28 +1205,27 @@ end
 
 local function doSmartHop(reason)
     if S.pendingHop or S.rejoining then return end
-    if S.teleportRestricted then
-        L.Hop.Text = "当前服务器限制传送(773)，已停止自动重进"
-        N("当前服务器限制客户端传送 (Error 773)，请手动重进")
-        return
-    end
     if isHopBlocked() then
         N("防坑拦截: " .. (hasFragLock() and "有碎片/眼镜/Chad" or ("大厅进度 " .. S.serverFrag .. "/5")))
         return
     end
     S.pendingHop = true
     S.teleportTriedFallback = false
+    S.teleportRestricted = false
     local targetPlace = game.PlaceId
     local jobId = tostring(game.JobId or "")
     local priv = isPrivateServer()
-    local useSameInstance = (jobId ~= "" and not priv and #Players:GetPlayers() > 1)
+    local plrCount = #Players:GetPlayers()
+    local useSameInstance = (jobId ~= "" and not priv and plrCount > 1)
+    print(string.format("[tau] rejoin attempt: PlaceId=%s JobId=%s Private=%s Players=%d SameInstance=%s",
+        tostring(targetPlace), jobId, tostring(priv), plrCount, tostring(useSameInstance)))
     N(useSameInstance
-        and ("正在重进当前服务器: " .. tostring(reason or "倒数结束"))
-        or ("正在重新进入游戏: " .. tostring(reason or "倒数结束")))
+        and ("正在重进当前服: " .. tostring(reason or "倒数结束"))
+        or ("正在重进新服务器(同地图): " .. tostring(reason or "倒数结束")))
     queueSelfReload()
     task.spawn(function()
         task.wait(0.25)
-        if isHopBlocked() or S.teleportRestricted then S.pendingHop = false return end
+        if isHopBlocked() then S.pendingHop = false return end
         local ok = false
         if useSameInstance then
             ok = pcall(function() TS:TeleportToPlaceInstance(targetPlace, jobId, LP) end)
@@ -1249,20 +1248,16 @@ table.insert(S.conns, TS.TeleportInitFailed:Connect(function(plr, result, msg)
         or result == Enum.TeleportResult.Unauthorized
     if not S.teleportTriedFallback and (is773 or result == Enum.TeleportResult.GameFull or result == Enum.TeleportResult.GameEnded) then
         S.teleportTriedFallback = true
-        N("重进原实例受限，改为重进同地图 PlaceId=" .. tostring(game.PlaceId))
-        task.delay(0.8, function()
-            if S.disposed or isHopBlocked() or S.teleportRestricted then return end
+        N("原服务器实例受限，改用同地图重进 (PlaceId=" .. tostring(game.PlaceId) .. ")")
+        task.delay(1, function()
+            if S.disposed or isHopBlocked() then return end
             pcall(function() TS:Teleport(game.PlaceId, LP) end)
         end)
-    elseif is773 then
-        S.teleportRestricted = true
-        C.AutoHop = false
-        setTog("AutoHop", false)
-        L.Hop.Text = "服务器限制传送(773)，已自动关闭重进"
-        N("Error 773: 当前服限制传送，已关闭自动重进防止弹窗")
     else
+        -- 避免连续弹出 773，冷却 15 秒后重置 64s 倒计时而不永久关停 AutoHop
         S.joinTime = tick()
-        N("传送失败: " .. txt)
+        L.Hop.Text = is773 and "Error 773：当前子地图/私服限制传送，等待重试" or ("传送失败，重置倒数: " .. txt)
+        N(is773 and "Error 773: 当前服限制客户端传送，已重置倒计时" or ("传送失败: " .. txt))
     end
 end))
 
