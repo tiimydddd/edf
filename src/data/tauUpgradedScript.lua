@@ -18,7 +18,7 @@ local TS = game:GetService("TeleportService")
 local HS = game:GetService("HttpService")
 local Lighting = game:GetService("Lighting")
 local Debris = game:GetService("Debris")
-local PLACE = 2313058949
+local PLACE = game.PlaceId
 local SAVE_FILE = "tau_mini_xmas_save.json"
 local DEFAULT_RELOAD_URL = "https://raw.githubusercontent.com/tiimydddd/edf/main/src/data/tauUpgradedScript.lua"
 
@@ -88,6 +88,7 @@ local S = {
     lastFullScan = 0, lastHelpFire = 0, lastLootTick = 0, lastEspTick = 0,
     lastAfkTick = 0, lastChime = 0, lastDodgeTick = 0, lastEspKey = "",
     nearestHazard = nil, visitedJobIds = {}, activeMoveTween = nil,
+    teleportTriedFallback = false, teleportRestricted = false,
 }
 S.visitedJobIds[game.JobId] = tick()
 
@@ -438,8 +439,9 @@ if not Gui.Parent then return end
 
 local vp = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(800, 600)
 local isMobile = UIS.TouchEnabled and (vp.X <= 920)
+local topSafe = isMobile and 58 or 24
 local mainW = isMobile and math.clamp(vp.X - 24, 240, 296) or math.clamp(vp.X - 32, 280, 336)
-local mainH = isMobile and math.clamp(vp.Y - 36, 220, 420) or math.clamp(vp.Y - 48, 280, 490)
+local mainH = isMobile and math.clamp(vp.Y - topSafe - 16, 200, 390) or math.clamp(vp.Y - 48, 280, 490)
 local minW = isMobile and 138 or 176
 local loadW = isMobile and math.clamp(vp.X - 48, 228, 276) or 290
 local loadH = 114
@@ -447,7 +449,8 @@ local loadH = 114
 local UI = {}
 UI.Main = Instance.new("Frame")
 UI.Main.Size = UDim2.new(0, mainW, 0, 0)
-UI.Main.Position = UDim2.new(0, 12, 0.5, -math.floor(mainH / 2))
+local initYOff = math.max(-math.floor(mainH / 2), -math.floor(vp.Y / 2) + topSafe)
+UI.Main.Position = UDim2.new(0, 12, 0.5, initYOff)
 UI.Main.BackgroundColor3 = Theme.Bg
 UI.Main.BackgroundTransparency = 0.25
 UI.Main.ClipsDescendants = true
@@ -1193,29 +1196,75 @@ local function queueSelfReload()
     end)
 end
 
+local function isPrivateServer()
+    local ok, res = pcall(function()
+        return game.PrivateServerId ~= nil and tostring(game.PrivateServerId) ~= ""
+    end)
+    return ok and res or false
+end
+
 local function doSmartHop(reason)
     if S.pendingHop or S.rejoining then return end
+    if S.teleportRestricted then
+        L.Hop.Text = "当前服务器限制传送(773)，已停止自动重进"
+        N("当前服务器限制客户端传送 (Error 773)，请手动重进")
+        return
+    end
     if isHopBlocked() then
         N("防坑拦截: " .. (hasFragLock() and "有碎片/眼镜/Chad" or ("大厅进度 " .. S.serverFrag .. "/5")))
         return
     end
     S.pendingHop = true
+    S.teleportTriedFallback = false
+    local targetPlace = game.PlaceId
     local jobId = tostring(game.JobId or "")
-    N("正在重进当前服务器: " .. tostring(reason or "倒数结束"))
+    local priv = isPrivateServer()
+    local useSameInstance = (jobId ~= "" and not priv and #Players:GetPlayers() > 1)
+    N(useSameInstance
+        and ("正在重进当前服务器: " .. tostring(reason or "倒数结束"))
+        or ("正在重新进入游戏: " .. tostring(reason or "倒数结束")))
     queueSelfReload()
     task.spawn(function()
-        task.wait(0.2)
-        if isHopBlocked() then S.pendingHop = false return end
+        task.wait(0.25)
+        if isHopBlocked() or S.teleportRestricted then S.pendingHop = false return end
         local ok = false
-        if jobId ~= "" then
-            ok = pcall(function() TS:TeleportToPlaceInstance(PLACE, jobId, LP) end)
+        if useSameInstance then
+            ok = pcall(function() TS:TeleportToPlaceInstance(targetPlace, jobId, LP) end)
         end
         if not ok then
-            pcall(function() TS:Teleport(PLACE, LP) end)
+            S.teleportTriedFallback = true
+            pcall(function() TS:Teleport(targetPlace, LP) end)
         end
-        task.delay(10, function() S.pendingHop = false end)
+        task.delay(12, function() S.pendingHop = false end)
     end)
 end
+
+table.insert(S.conns, TS.TeleportInitFailed:Connect(function(plr, result, msg)
+    if S.disposed or plr ~= LP then return end
+    S.pendingHop = false
+    local txt = tostring(msg or result or "")
+    local low = string.lower(txt)
+    local is773 = string.find(low, "773", 1, true) ~= nil
+        or string.find(low, "restrict", 1, true) ~= nil
+        or result == Enum.TeleportResult.Unauthorized
+    if not S.teleportTriedFallback and (is773 or result == Enum.TeleportResult.GameFull or result == Enum.TeleportResult.GameEnded) then
+        S.teleportTriedFallback = true
+        N("重进原实例受限，改为重进同地图 PlaceId=" .. tostring(game.PlaceId))
+        task.delay(0.8, function()
+            if S.disposed or isHopBlocked() or S.teleportRestricted then return end
+            pcall(function() TS:Teleport(game.PlaceId, LP) end)
+        end)
+    elseif is773 then
+        S.teleportRestricted = true
+        C.AutoHop = false
+        setTog("AutoHop", false)
+        L.Hop.Text = "服务器限制传送(773)，已自动关闭重进"
+        N("Error 773: 当前服限制传送，已关闭自动重进防止弹窗")
+    else
+        S.joinTime = tick()
+        N("传送失败: " .. txt)
+    end
+end))
 
 -- Save / Load / Copy Loadstring
 B.Save.MouseButton1Click:Connect(function()

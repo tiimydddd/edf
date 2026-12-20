@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Maximize2, Minimize2, Pause, Play, RefreshCw, RotateCcw, Search, Snowflake, Sparkles, TrendingUp } from 'lucide-react';
 import {
+  Area,
+  AreaChart,
   CartesianGrid,
   Legend,
-  Line,
-  LineChart,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -113,6 +113,69 @@ const createInitialTrendHistory = (): FragTrendPoint[] => {
     myFrag: 0,
     mapFrag: 0,
   }));
+};
+
+interface TooltipEntry {
+  dataKey?: string | number;
+  name?: string;
+  value?: number | string;
+  color?: string;
+  payload?: FragTrendPoint;
+}
+
+const FragTrendTooltip: React.FC<{
+  active?: boolean;
+  label?: string | number;
+  payload?: TooltipEntry[];
+}> = ({ active, label, payload }) => {
+  if (!active || !payload || payload.length === 0) return null;
+  const point = payload[0]?.payload;
+  const serverVal = point?.serverFrag ?? 0;
+  const pct = Math.min(100, Math.round((serverVal / NEED_FRAG) * 100));
+  const unlocked = serverVal >= NEED_FRAG;
+
+  return (
+    <div className="min-w-[188px] rounded-xl border border-white/15 bg-[#0b1220]/95 p-3 shadow-2xl shadow-black/50 backdrop-blur-md">
+      <div className="mb-2 flex items-center justify-between gap-3 border-b border-white/10 pb-1.5 text-[11px]">
+        <span className="font-mono font-medium tabular-nums text-[#94a3b8]">
+          {label}
+        </span>
+        <span
+          className={`font-semibold ${
+            unlocked ? 'text-[#4ade80]' : 'text-[#7dd3fc]'
+          }`}
+        >
+          {unlocked ? 'Tartarus 已解锁' : `进度 ${pct}%`}
+        </span>
+      </div>
+
+      <div className="space-y-1.5 text-xs">
+        {payload.map((entry) => (
+          <div
+            key={String(entry.dataKey)}
+            className="flex items-center justify-between gap-4"
+          >
+            <span className="flex items-center gap-2 text-[#cbd5e1]">
+              <span
+                className="h-2 w-2 rounded-full"
+                style={{ backgroundColor: entry.color }}
+              />
+              {entry.name}
+            </span>
+            <span className="font-mono font-semibold tabular-nums text-white">
+              {entry.value} 枚
+            </span>
+          </div>
+        ))}
+      </div>
+
+      <div className="mt-2 border-t border-white/10 pt-1.5 text-[11px] text-[#94a3b8]">
+        {unlocked
+          ? '本大厅已集齐 5 枚雪域碎片'
+          : `距离解锁还差 ${Math.max(0, NEED_FRAG - serverVal)} 枚`}
+      </div>
+    </div>
+  );
 };
 
 type TauTab = '总览与控制' | '地图物品清单' | '传送与求救' | '好玩' | '存档';
@@ -1539,36 +1602,54 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
 
         <div className="mt-4 h-64 w-full min-w-0">
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={fragHistory} margin={{ top: 10, right: 16, left: 0, bottom: 4 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.08)" />
+            <AreaChart data={fragHistory} margin={{ top: 12, right: 16, left: 0, bottom: 4 }}>
+              <defs>
+                <linearGradient id="gradServerFrag" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#38bdf8" stopOpacity={0.42} />
+                  <stop offset="65%" stopColor="#38bdf8" stopOpacity={0.12} />
+                  <stop offset="100%" stopColor="#38bdf8" stopOpacity={0.02} />
+                </linearGradient>
+                <linearGradient id="gradMyFrag" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#4ade80" stopOpacity={0.34} />
+                  <stop offset="70%" stopColor="#4ade80" stopOpacity={0.08} />
+                  <stop offset="100%" stopColor="#4ade80" stopOpacity={0.01} />
+                </linearGradient>
+                <linearGradient id="gradMapFrag" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#fbbf24" stopOpacity={0.22} />
+                  <stop offset="100%" stopColor="#fbbf24" stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.07)" vertical={false} />
               <XAxis
                 dataKey="time"
-                stroke="rgba(255,255,255,0.16)"
+                stroke="rgba(255,255,255,0.14)"
                 tick={{ fill: '#94a3b8', fontSize: 11 }}
+                tickLine={false}
                 minTickGap={20}
               />
               <YAxis
                 allowDecimals={false}
                 domain={[0, 6]}
                 width={28}
-                stroke="rgba(255,255,255,0.16)"
+                stroke="rgba(255,255,255,0.14)"
                 tick={{ fill: '#94a3b8', fontSize: 11 }}
+                tickLine={false}
+                axisLine={false}
               />
               <Tooltip
-                contentStyle={{
-                  backgroundColor: '#0f172a',
-                  border: '1px solid rgba(255,255,255,0.15)',
-                  borderRadius: '8px',
-                  fontSize: '12px',
-                  color: '#f8fafc',
-                }}
-                labelStyle={{ color: '#94a3b8', marginBottom: '4px' }}
+                cursor={{ stroke: 'rgba(148,163,184,0.35)', strokeWidth: 1, strokeDasharray: '4 4' }}
+                content={<FragTrendTooltip />}
               />
-              <Legend wrapperStyle={{ fontSize: '12px', color: '#cbd5e1', paddingTop: '6px' }} />
+              <Legend
+                iconType="circle"
+                iconSize={8}
+                wrapperStyle={{ fontSize: '12px', color: '#cbd5e1', paddingTop: '8px' }}
+              />
               <ReferenceLine
                 y={NEED_FRAG}
                 stroke="#4ade80"
                 strokeDasharray="4 4"
+                strokeOpacity={0.8}
                 label={{
                   value: 'Tartarus 解锁线 (5)',
                   position: 'insideTopRight',
@@ -1576,38 +1657,41 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
                   fontSize: 11,
                 }}
               />
-              <Line
+              <Area
                 type="monotone"
                 dataKey="serverFrag"
                 name="大厅累计进度"
                 stroke="#38bdf8"
                 strokeWidth={2.5}
-                dot={{ r: 3, fill: '#38bdf8' }}
-                activeDot={{ r: 5 }}
-                animationDuration={300}
+                fill="url(#gradServerFrag)"
+                dot={{ r: 3, fill: '#0b1220', stroke: '#38bdf8', strokeWidth: 2 }}
+                activeDot={{ r: 5.5, fill: '#38bdf8', stroke: '#e0f2fe', strokeWidth: 2 }}
+                animationDuration={320}
               />
-              <Line
+              <Area
                 type="monotone"
                 dataKey="myFrag"
                 name="本局已收集"
                 stroke="#4ade80"
                 strokeWidth={2}
-                dot={{ r: 2.5, fill: '#4ade80' }}
-                activeDot={{ r: 4.5 }}
-                animationDuration={300}
+                fill="url(#gradMyFrag)"
+                dot={{ r: 2.5, fill: '#0b1220', stroke: '#4ade80', strokeWidth: 1.8 }}
+                activeDot={{ r: 5, fill: '#4ade80', stroke: '#dcfce7', strokeWidth: 2 }}
+                animationDuration={320}
               />
-              <Line
+              <Area
                 type="monotone"
                 dataKey="mapFrag"
                 name="地图待拾碎片"
                 stroke="#fbbf24"
                 strokeWidth={1.8}
                 strokeDasharray="4 3"
+                fill="url(#gradMapFrag)"
                 dot={false}
-                activeDot={{ r: 4 }}
-                animationDuration={300}
+                activeDot={{ r: 4.5, fill: '#fbbf24', stroke: '#fef3c7', strokeWidth: 2 }}
+                animationDuration={320}
               />
-            </LineChart>
+            </AreaChart>
           </ResponsiveContainer>
         </div>
       </section>
