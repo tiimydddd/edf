@@ -73,7 +73,7 @@ const DEFAULT_CONFIG: TauConfig = {
   AutoDodge: false,
   SafePad: false,
   AutoReload: true,
-  MinStaySec: 64,
+  MinStaySec: 69,
   LobbyProtectAt: 1,
   ESP: true,
   AutoHop: true,
@@ -297,11 +297,11 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
     if (!parsed || !parsed.C) return false;
     setConfig((prev) => {
       const next: TauConfig = { ...prev, ...parsed.C };
-      if (parsed.V !== 3) {
-        next.MinStaySec = 64;
+      if (parsed.V !== 4) {
+        next.MinStaySec = 69;
         next.FastHop = false;
         try {
-          window.localStorage.setItem(SAVE_KEY, JSON.stringify({ V: 3, C: next }));
+          window.localStorage.setItem(SAVE_KEY, JSON.stringify({ V: 4, C: next }));
         } catch {
           // ignore storage quota errors
         }
@@ -497,7 +497,7 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
     });
   }, [serverFrag, myFrag, mapFragments, simPulse]);
 
-  // Unified 1000ms auto-loot & precise 64-second current-server rejoin timer
+  // Unified 1000ms auto-loot & precise 69-second current-server rejoin timer
   useEffect(() => {
     const id = window.setInterval(() => {
       const s = simRef.current;
@@ -584,7 +584,7 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
 
   const handleSaveConfig = () => {
     try {
-      window.localStorage.setItem(SAVE_KEY, JSON.stringify({ V: 3, C: config }));
+      window.localStorage.setItem(SAVE_KEY, JSON.stringify({ V: 4, C: config }));
       setSaveStatus('已保存至 localStorage');
       notify('设置已保存');
     } catch {
@@ -979,7 +979,7 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
                     seasonal={seasonal}
                   />
                   <ToggleControl
-                    label="64秒无碎片自动重进当前服 (Rejoin)"
+                    label="69秒无碎片自动重进当前服 (Rejoin)"
                     description="倒数结束后重进当前 JobId，不会切换到其他服务器"
                     checked={config.AutoHop}
                     onToggle={() => toggleKey('AutoHop')}
@@ -1474,14 +1474,14 @@ export const TauMiniPanel: React.FC<Props> = ({ onNotify, seasonal }) => {
           <div className="space-y-3 border-t border-white/10 pt-3">
             <div>
               <div className="mb-1 flex justify-between text-[#94a3b8]">
-                <span>重进倒数秒数（默认 64s）</span>
+                <span>重进倒数秒数（默认 69s）</span>
                 <span className="font-mono tabular-nums text-white">{config.MinStaySec}s</span>
               </div>
               <input
                 type="range"
                 min={16}
                 max={120}
-                step={4}
+                step={1}
                 value={config.MinStaySec}
                 onChange={(e) => {
                   const nextSec = Number(e.target.value);
