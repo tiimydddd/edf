@@ -39,6 +39,7 @@ local DEFAULT_C = {
     AutoDodge = false,         -- 自动躲避附近龙卷风/危险源
     SafePad = false,           -- 高空安全观战台
     AutoHop = true,
+    KickRejoin = true,         -- 先 Kick("\nRejoining...") 断开连接再传送重进
     FastHop = false,           -- 关 = 严格倒数 MinStaySec(默认64秒) 后重进当前服
     AutoReload = true,         -- 重进时通过 queue_on_teleport 自动重载脚本
     SkipSpecialMode = false,   -- 带防坑保护: 仅当无碎片锁且大厅<保底阈值才跳过 Trollnado/Skirmish/Doomsday
@@ -88,7 +89,7 @@ local S = {
     lastFullScan = 0, lastHelpFire = 0, lastLootTick = 0, lastEspTick = 0,
     lastAfkTick = 0, lastChime = 0, lastDodgeTick = 0, lastEspKey = "",
     nearestHazard = nil, visitedJobIds = {}, activeMoveTween = nil,
-    teleportTriedFallback = false, teleportRestricted = false,
+    teleportTriedFallback = false, teleportRestricted = false, didKickForHop = false,
 }
 S.visitedJobIds[game.JobId] = tick()
 
@@ -609,7 +610,7 @@ local function mkBtn(par, y, text, col)
 end
 
 mkTab("主页"); mkTab("物品"); mkTab("传送"); mkTab("好玩"); mkTab("储存")
-local P1 = mkPage("主页", 600)
+local P1 = mkPage("主页", 624)
 local P2 = mkPage("物品", 340)
 local P3 = mkPage("传送", 380)
 local P5 = mkPage("好玩", 340)
@@ -636,15 +637,16 @@ mkTog(P1, 288, "SpeedBoost", "疾跑加速 (WalkSpeed = 32)")
 mkTog(P1, 312, "AutoDodge", "自动避风 AutoDodge (危险自动升空)")
 mkTog(P1, 336, "SafePad", "高空安全观战台 (生成浮空玻璃台)")
 mkTog(P1, 360, "AutoHop", "64秒无碎片自动重进当前服 (Rejoin)")
-mkTog(P1, 384, "AutoReload", "重进自动续跑脚本 (Loadstring)")
-mkTog(P1, 408, "SkipSpecialMode", "无碎片跳过覆盖模式 (带保底)")
-mkTog(P1, 432, "AFK", "Anti-AFK 防踢")
-mkTog(P1, 456, "Rejoin", "断线重进 (有碎片/Chad锁)")
+mkTog(P1, 384, "KickRejoin", "断开重进 (先 Kick Rejoining... 再传送)")
+mkTog(P1, 408, "AutoReload", "重进自动续跑脚本 (Loadstring)")
+mkTog(P1, 432, "SkipSpecialMode", "无碎片跳过覆盖模式 (带保底)")
+mkTog(P1, 456, "AFK", "Anti-AFK 防踢")
+mkTog(P1, 480, "Rejoin", "断线重进 (有碎片/Chad锁)")
 
-B.Shel = mkBtn(P1, 486, "先拿钥匙 → 传送避难所", Color3.fromRGB(30, 64, 50))
-B.Reset = mkBtn(P1, 516, "进入下一局 (清本局锁保留大厅)", Color3.fromRGB(55, 65, 81))
-B.HopNow = mkBtn(P1, 546, "立即重进当前服 (受碎片/Chad锁保护)", Color3.fromRGB(153, 27, 27))
-mkL(P1, 578, "防坑规则: 有碎片/眼镜/Chad 或 大厅>=1/5 绝对不重进", Color3.fromRGB(251, 191, 36))
+B.Shel = mkBtn(P1, 510, "先拿钥匙 → 传送避难所", Color3.fromRGB(30, 64, 50))
+B.Reset = mkBtn(P1, 540, "进入下一局 (清本局锁保留大厅)", Color3.fromRGB(55, 65, 81))
+B.HopNow = mkBtn(P1, 570, "立即重进当前服 (受碎片/Chad锁保护)", Color3.fromRGB(153, 27, 27))
+mkL(P1, 602, "防坑规则: 有碎片/眼镜/Chad 或 大厅>=1/5 绝对不重进", Color3.fromRGB(251, 191, 36))
 
 -- Page 2: 物品清单
 mkL(P2, 0, "=== 当前地图扫描清单 ===", Color3.fromRGB(251, 191, 36))
@@ -1212,20 +1214,26 @@ local function doSmartHop(reason)
     S.pendingHop = true
     S.teleportTriedFallback = false
     S.teleportRestricted = false
+    S.didKickForHop = false
     local targetPlace = game.PlaceId
     local jobId = tostring(game.JobId or "")
     local priv = isPrivateServer()
     local plrCount = #Players:GetPlayers()
     local useSameInstance = (jobId ~= "" and not priv and plrCount > 1)
-    print(string.format("[tau] rejoin attempt: PlaceId=%s JobId=%s Private=%s Players=%d SameInstance=%s",
-        tostring(targetPlace), jobId, tostring(priv), plrCount, tostring(useSameInstance)))
+    print(string.format("[tau] rejoin attempt: PlaceId=%s JobId=%s Private=%s Players=%d SameInstance=%s KickRejoin=%s",
+        tostring(targetPlace), jobId, tostring(priv), plrCount, tostring(useSameInstance), tostring(C.KickRejoin)))
     N(useSameInstance
         and ("正在重进当前服: " .. tostring(reason or "倒数结束"))
         or ("正在重进新服务器(同地图): " .. tostring(reason or "倒数结束")))
     queueSelfReload()
     task.spawn(function()
-        task.wait(0.25)
+        task.wait(0.2)
         if isHopBlocked() then S.pendingHop = false return end
+        if C.KickRejoin then
+            S.didKickForHop = true
+            pcall(function() LP:Kick("\nRejoining...") end)
+            task.wait()
+        end
         local ok = false
         if useSameInstance then
             ok = pcall(function() TS:TeleportToPlaceInstance(targetPlace, jobId, LP) end)
@@ -1249,12 +1257,13 @@ table.insert(S.conns, TS.TeleportInitFailed:Connect(function(plr, result, msg)
     if not S.teleportTriedFallback and (is773 or result == Enum.TeleportResult.GameFull or result == Enum.TeleportResult.GameEnded) then
         S.teleportTriedFallback = true
         N("原服务器实例受限，改用同地图重进 (PlaceId=" .. tostring(game.PlaceId) .. ")")
-        task.delay(1, function()
+        local waitSec = S.didKickForHop and 0.1 or 1
+        task.delay(waitSec, function()
             if S.disposed or isHopBlocked() then return end
             pcall(function() TS:Teleport(game.PlaceId, LP) end)
         end)
     else
-        -- 避免连续弹出 773，冷却 15 秒后重置 64s 倒计时而不永久关停 AutoHop
+        -- 重置 64s 倒计时而不永久关停 AutoHop
         S.joinTime = tick()
         L.Hop.Text = is773 and "Error 773：当前子地图/私服限制传送，等待重试" or ("传送失败，重置倒数: " .. txt)
         N(is773 and "Error 773: 当前服限制客户端传送，已重置倒计时" or ("传送失败: " .. txt))
@@ -1695,7 +1704,7 @@ end)
 B.Reset.MouseButton1Click:Connect(function() resetRoundState("手动") end)
 B.HopNow.MouseButton1Click:Connect(function() doSmartHop("手动重进当前服") end)
 
-local simpleKeys = {"Auto", "OnlyFrag", "AutoIdol", "Fullbright", "ESP", "TweenMove", "Noclip", "InfJump", "AutoDodge", "AutoHop", "AutoReload", "SkipSpecialMode", "AFK", "Rejoin", "AutoHelp", "SpinRainbow", "FakeNado"}
+local simpleKeys = {"Auto", "OnlyFrag", "AutoIdol", "Fullbright", "ESP", "TweenMove", "Noclip", "InfJump", "AutoDodge", "AutoHop", "KickRejoin", "AutoReload", "SkipSpecialMode", "AFK", "Rejoin", "AutoHelp", "SpinRainbow", "FakeNado"}
 for _, key in ipairs(simpleKeys) do
     local t = Togs[key]
     if t then
